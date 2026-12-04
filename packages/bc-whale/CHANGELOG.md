@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- Keep large MCP build responses within the response limit without reporting successful builds as failures.
+  Complete diagnostics remain available in the archived report.
+
 ## 0.3.1
 
 - Find Arthurvdv.alcops-managed analyzers in the selected AL extension's `bin`

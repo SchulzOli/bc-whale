@@ -22,8 +22,11 @@ The plugin contributes the `bc_whale` MCP server, the `al-developer` agent, and 
 explicitly to MCP calls when the host's working directory is not the AL repository.
 
 For an existing container, initialize the selected project with `bc_whale_launch` and
-`bc_whale_symbols` (`fromTarget: true`, `copyToProjects: true`), then run
-`bc_whale_cycle` with `steps: ["build", "publish"]`. Verify the app with
+`bc_whale_symbols` (`fromTarget: true`, `copyToProjects: true`), then build. If the
+target lacks required Microsoft symbol versions, also run `bc_whale_symbols` with
+`fromTarget: false`; PTE dependencies still require a source that provides them.
+Global symbols can make a local build possible but do not make an older container
+compatible with the app. Publish only when requested, then verify the app with
 `bc_whale_container_apps` using `appId` and `installed: true`. Configured analyzers
 remain mandatory; supply missing analyzers from a trusted source. Run relevant tests
 separately when available.
@@ -91,7 +94,9 @@ store credentials. The command supports `--host copilot,vscode,repo` for these s
 
 - **Repository model.** Projects are found via AL-Go settings (`.github/AL-Go-Settings.json` + `.AL-Go/settings.json`
   `appFolders`/`testFolders`), then a `*.code-workspace`, then a folder scan. Dependencies between in-repo apps define
-  the build order (topological levels). Projects can be selected by app name, folder, app id or wildcard (`-p "My App*"`).
+  the build order (topological levels). AL-Go discovery excludes apps not listed in these folders; check
+  `bc_whale_info` before assuming all test apps are included. Projects can be selected by app name, folder,
+  app id or wildcard (`-p "My App*"`).
 - **Work folder `<repo>/.bc-whale/`** (git-ignored automatically):
   `packages/` shared symbol cache, `out/` built apps, `logs/<run>/` compiler logs, `testresults/`, `deps/` extra runtime apps to publish.
 - **Symbols** come from the global Microsoft/AppSource NuGet feeds (`altool downloadsymbols --globalsourcesonly`), so no
@@ -218,8 +223,10 @@ leaf nodes, because only your source is compiled.
    actionable list. Responses expose `totalDiagnostics`, `omittedDiagnostics`, `complete`, `exitCode`,
    `timedOut`, `command` and `reportFile`; missing/malformed diagnostic logs fail the build.
 3. Read `bc-whale diagnostics` / `bc_whale_diagnostics` with `runId` and follow `nextOffset` to fetch **all** entries
-   without recompilation. `severity` and `project` narrow the list. The MCP preview contains at most 50 diagnostics;
-   oversized responses return an explicit error with the archive location rather than broken, truncated JSON.
+   without recompilation. `severity` and `project` narrow the list. The MCP build preview defaults to at most
+   50 diagnostics and may include fewer to stay within the response limit; `omittedDiagnostics` records the
+   difference. When necessary, diagnostic change IDs are replaced with counts in the preview; the archive
+   retains the full result.
 4. Every diagnostic has a stable ID, exact file/line/column, compiler-provided `helpLink` when available,
    and a five-line source excerpt with its file URI and SHA256 when the source is inside the repo.
    This excerpt is a working-tree snapshot; `commit` identifies HEAD, not necessarily those uncommitted bytes.

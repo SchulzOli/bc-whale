@@ -34,10 +34,12 @@ if (['workspace','listtests','runtests'].includes(cmd)) {
   const folders=JSON.parse(fs.readFileSync(args[2],'utf8')).folders;
   for(const f of folders) {
    const app=JSON.parse(fs.readFileSync(path.join(f.path,'app.json'),'utf8'));
-   fs.writeFileSync(path.join(option('--errorlogdirectory'),app.name+'_20261106_120000.errorLog.json'),JSON.stringify({issues: mode==='compile-error' ? [{ruleId:'AL0001',shortMessage:'Synthetic compile error',properties:{severity:'Error'}}] : []}));
-   if(mode!=='compile-error') fs.writeFileSync(path.join(option('-o'),app.publisher+'_'+app.name+'_'+app.version+'.app'),'fixture');
+   const issues=mode==='compile-error' ? [{ruleId:'AL0001',shortMessage:'Synthetic compile error',properties:{severity:'Error'}}] :
+    mode==='warnings-large' || mode==='errors-large' ? Array.from({length:80},(_,i)=>({ruleId:'AL'+i,shortMessage:'Issue '+i+' '+ 'x'.repeat(3000),properties:{severity:mode==='errors-large'?'Error':'Warning'}})) : [];
+   fs.writeFileSync(path.join(option('--errorlogdirectory'),app.name+'_20261106_120000.errorLog.json'),JSON.stringify({issues}));
+   if(mode!=='compile-error' && mode!=='errors-large') fs.writeFileSync(path.join(option('-o'),app.publisher+'_'+app.name+'_'+app.version+'.app'),'fixture');
   }
-  process.exit(mode==='compile-error'?1:0);
+  process.exit(mode==='compile-error' || mode==='errors-large'?1:0);
  }
  if(cmd==='listtests') {
   if(mode==='discovery-hang') { setInterval(()=>{},1000); await new Promise(()=>{}); }
@@ -59,6 +61,51 @@ if (['workspace','listtests','runtests'].includes(cmd)) {
   };
   return { root, env, audit: () => existsSync(env.TEST_AUDIT) ? readFileSync(env.TEST_AUDIT, "utf8") : "" };
 }
+
+it("MCP returns truthful bounded build results and keeps the full diagnostic archive", { timeout: 30000 }, async () => {
+  for (const [mode, succeeded] of [["warnings-large", true], ["errors-large", false]] as const) {
+    const f = fixture(mode);
+    const client = new Client({ name: "large-build-test", version: "1" });
+    try {
+      await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(dist, "mcp.js")], env: f.env, stderr: "pipe" }));
+      const result = await client.callTool({ name: "bc_whale_build", arguments: { repo: f.root } });
+      assert.equal(Boolean(result.isError), !succeeded);
+      assert.ok(Array.isArray(result.content) && result.content[0].type === "text");
+      const text = result.content[0].text;
+      assert.ok(text.length <= 60000);
+      const data = JSON.parse(text);
+      assert.equal(data.succeeded, succeeded);
+      assert.equal(data.projects[0].succeeded, succeeded);
+      assert.equal(data.totalDiagnostics, 80);
+      assert.ok(data.diagnostics.length < 50);
+      assert.equal(data.omittedDiagnostics, 80 - data.diagnostics.length);
+      const archive = JSON.parse(readFileSync(data.reportFile, "utf8"));
+      assert.equal(archive.diagnostics.length, 80);
+      assert.equal(archive.diagnostics[79].ruleId, "AL79");
+    } finally { await client.close(); rmSync(f.root, { recursive: true, force: true }); }
+  }
+});
+
+it("MCP preserves diagnostic change counts when their IDs exceed the response limit", { timeout: 30000 }, async () => {
+  const f = fixture("pass");
+  const client = new Client({ name: "large-build-delta-test", version: "1" });
+  try {
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(dist, "mcp.js")], env: f.env, stderr: "pipe" }));
+    const first = await client.callTool({ name: "bc_whale_build", arguments: { repo: f.root } });
+    assert.ok(Array.isArray(first.content) && first.content[0].type === "text");
+    const archivePath = JSON.parse(first.content[0].text).reportFile;
+    const archive = JSON.parse(readFileSync(archivePath, "utf8"));
+    archive.diagnostics = Array.from({ length: 3500 }, (_, i) => ({ id: i.toString(16).padStart(24, "0") }));
+    writeFileSync(archivePath, JSON.stringify(archive));
+    const second = await client.callTool({ name: "bc_whale_build", arguments: { repo: f.root } });
+    assert.equal(Boolean(second.isError), false);
+    assert.ok(Array.isArray(second.content) && second.content[0].type === "text");
+    const data = JSON.parse(second.content[0].text);
+    assert.equal(data.succeeded, true);
+    assert.deepEqual(data.diagnosticChanges, { addedCount: 0, resolvedCount: 3500, unchanged: 0, idsOmitted: true });
+    assert.equal(JSON.parse(readFileSync(data.reportFile, "utf8")).diagnosticChanges.resolved.length, 3500);
+  } finally { await client.close(); rmSync(f.root, { recursive: true, force: true }); }
+});
 
 it("compile errors block MCP test execution before discovery or target access", { timeout: 30000 }, async () => {
   const f = fixture("compile-error");
