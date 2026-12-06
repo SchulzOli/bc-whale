@@ -10,7 +10,7 @@ import { exec } from "./exec.js";
 import { zipSync, strToU8 } from "fflate";
 
 const dist = dirname(fileURLToPath(import.meta.url));
-const sdk = (file: string) => pathToFileURL(join(dist, "..", "node_modules", "@modelcontextprotocol", "sdk", "dist", "esm", file)).href;
+const sdk = (file: string) => import.meta.resolve(`@modelcontextprotocol/sdk/${file}`);
 function fixture(mode = "pass", production = false) {
   const root = mkdtempSync(join(tmpdir(), "bc-whale-profile-integration-"));
   mkdirSync(join(root, ".git"));

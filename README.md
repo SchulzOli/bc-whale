@@ -108,8 +108,6 @@ tool-discovery deadline (default: 240000 ms). A timeout remains a failed check.
 
 ```powershell
 npm ci --ignore-scripts
-npm --prefix packages/bc-whale ci --ignore-scripts
-npm --prefix packages/whale ci --ignore-scripts
 npm run verify
 ```
 

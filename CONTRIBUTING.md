@@ -13,7 +13,6 @@ or gap-filling features, not re-implementations of existing tools.
 
 ```powershell
 npm ci --ignore-scripts
-npm --prefix packages/bc-whale ci --ignore-scripts
 npm run verify
 ```
 

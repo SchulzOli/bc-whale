@@ -36,11 +36,14 @@ async function bundle({ name, entryPoints, catalog }) {
     banner: { js: 'import { createRequire as __bcWhaleCreateRequire } from "node:module"; const require = __bcWhaleCreateRequire(import.meta.url);' },
   });
 
-  const dependencies = [...new Set(Object.keys(result.metafile.inputs)
-    .map((input) => /^node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(input)?.[1])
-    .filter(Boolean))].sort();
-  const notices = dependencies.map((dependency) => {
-    const directory = join(root, "node_modules", dependency);
+  // Workspaces hoist dependencies to the repository root, so inputs may sit above the package.
+  const directories = new Map();
+  for (const input of Object.keys(result.metafile.inputs)) {
+    const match = /^(.*\bnode_modules\/((?:@[^/]+\/)?[^/]+))\//.exec(input);
+    if (match && !directories.has(match[2])) directories.set(match[2], join(root, match[1]));
+  }
+  const notices = [...directories.keys()].sort().map((dependency) => {
+    const directory = directories.get(dependency);
     const manifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
     const files = readdirSync(directory).filter((file) => /^(licen[cs]e|notice)(\.(md|txt))?$/i.test(file)).sort();
     if (!files.length && !existsSync(join(directory, "LICENSE"))) {

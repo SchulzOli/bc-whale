@@ -27,16 +27,8 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            packages/bc-whale/package-lock.json
-            packages/whale/package-lock.json
-      - name: Install build dependencies
+      - name: Install dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Install bc-whale dependencies
-        run: npm --prefix packages/bc-whale ci --ignore-scripts --no-audit --no-fund
-      - name: Install whale dependencies
-        run: npm --prefix packages/whale ci --ignore-scripts --no-audit --no-fund
       - name: Validate, package and test
         run: npm run verify
       - name: Reject stale packaged runtime
