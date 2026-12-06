@@ -31,6 +31,6 @@ npm run verify
 
 1. Bump the version in the package's `package.json`, `plugin.json` and the marketplace entry,
    and add a `## <version>` section to its `CHANGELOG.md` (`npm run validate` checks they agree).
-2. Merge to `main`, then tag that commit `<plugin>-v<version>`, for example `bc-whale-v0.3.2`.
-3. The [release workflow](.github/workflows/release.yml) verifies the tag and publishes a GitHub
-   release with the changelog section as notes.
+2. Merge to `main`. The [release workflow](.github/workflows/release.yml) runs on every push to
+   `main`: for each plugin whose version has no tag yet it runs the full verification, then creates
+   the tag `<plugin>-v<version>` and a GitHub release with the changelog section as notes.

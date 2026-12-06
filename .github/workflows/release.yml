@@ -1,42 +1,63 @@
 name: Release
 
-# Push a tag <plugin>-v<version> (for example bc-whale-v0.3.2) on a commit of main.
-# The tag must match the plugin version; the release notes are its CHANGELOG.md section.
+# Every push to main releases each plugin whose current version has no tag yet:
+# bump the version and add its CHANGELOG.md section, merge, and the release follows.
+# The tag is <plugin>-v<version>; the release notes are that changelog section.
 on:
   push:
-    tags: ["whale-v*", "bc-whale-v*"]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
   release:
-    name: GitHub release
+    name: GitHub releases
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
-      - name: Resolve release notes
-        run: node scripts/release-notes.mjs "$GITHUB_REF_NAME" release-notes.md
+      - name: Find unreleased plugin versions
+        id: pending
+        run: |
+          pending=""
+          for plugin in whale bc-whale; do
+            tag="$plugin-v$(node -p "require('./packages/$plugin/plugin.json').version")"
+            if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+              echo "$tag is already released"
+            else
+              node scripts/release-notes.mjs "$tag" "release-notes-$plugin.md"
+              pending="$pending $tag"
+            fi
+          done
+          echo "tags=$pending" >> "$GITHUB_OUTPUT"
       - name: Install dependencies
+        if: steps.pending.outputs.tags != ''
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Validate, package and test
+        if: steps.pending.outputs.tags != ''
         run: npm run verify
       - name: Reject stale packaged runtime
+        if: steps.pending.outputs.tags != ''
         run: git diff --exit-code -- packages/bc-whale/runtime packages/whale/runtime
-      - name: Create release
+      - name: Create releases
+        if: steps.pending.outputs.tags != ''
         run: |
-          flags=()
-          case "$GITHUB_REF_NAME" in *-v*-*) flags+=(--prerelease) ;; esac
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file release-notes.md "${flags[@]}"
-        env:
-          GH_TOKEN: ${{ github.token }}
+          for tag in ${{ steps.pending.outputs.tags }}; do
+            plugin="${tag%-v*}"
+            flags=()
+            case "$tag" in *-v*-*) flags+=(--prerelease) ;; esac
+            gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --notes-file "release-notes-$plugin.md" "${flags[@]}"
+          done
