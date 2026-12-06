@@ -43,12 +43,16 @@ function loggerFor(extra: Extra): Logger {
   };
 }
 
+/** Names of all registered tools, in registration order. */
+export const registeredTools: string[] = [];
+
 export function tool<S extends z.ZodRawShape>(
   name: string,
   description: string,
   shape: S,
   fn: (args: z.infer<z.ZodObject<S>>, log: Logger, signal: AbortSignal) => Promise<unknown> | unknown,
 ) {
+  registeredTools.push(name);
   server.registerTool(name, { description, inputSchema: shape }, (async (args: any, extra: Extra) => {
     try {
       return toolResponse(name, await fn(args, loggerFor(extra), extra.signal));
