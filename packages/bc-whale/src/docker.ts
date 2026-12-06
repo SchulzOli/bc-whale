@@ -102,7 +102,7 @@ export async function resolveArtifactUrl(spec: string, defaultCountry = "w1"): P
   let match: string | undefined;
   if (parsed.version === "latest") match = versions.sort(cmp).at(-1);
   else if (/^\d+(\.\d+){3}$/.test(parsed.version)) match = versions.find((v) => v === parsed.version);
-  else match = versions.filter((v) => v === parsed.version || v.startsWith(parsed.version + ".")).sort(cmp).at(-1);
+  else match = versions.filter((v) => v === parsed.version || v.startsWith(`${parsed.version}.`)).sort(cmp).at(-1);
   if (!match) throw new Error(`No ${parsed.type} artifact '${parsed.version}' for country '${parsed.country}'.`);
   return { url: `${ARTIFACTS_CDN}/${parsed.type}/${match}/${parsed.country}`, version: match, country: parsed.country, type: parsed.type };
 }
@@ -263,7 +263,7 @@ export async function createContainer(o: CreateContainerOptions) {
   // The generic image decrypts securePassword with this key and deletes the key file afterwards.
   const key = randomBytes(32);
   // SetupVariables.ps1 reads it with Get-Content and casts to byte[] -> one decimal byte per line.
-  writeFileSync(join(myDir, "aes.key"), Array.from(key).join("\r\n") + "\r\n");
+  writeFileSync(join(myDir, "aes.key"), `${Array.from(key).join("\r\n")}\r\n`);
   const securePassword = await encryptWithKey(password, key);
 
   const cache = o.artifactCache ?? (process.platform === "win32" ? "C:\\bcartifacts.cache" : undefined);
@@ -296,7 +296,7 @@ export async function createContainer(o: CreateContainerOptions) {
   if (art.type === "sandbox") args.push("-e", "isBcSandbox=Y");
   if (cache) args.push("-v", `${cache}:c:\\dl`);
   if (o.licenseFile) {
-    const lic = join(myDir, "license" + (o.licenseFile.toLowerCase().endsWith(".flf") ? ".flf" : ".bclicense"));
+    const lic = join(myDir, `license${o.licenseFile.toLowerCase().endsWith(".flf") ? ".flf" : ".bclicense"}`);
     writeFileSync(lic, readFileSync(o.licenseFile));
     args.push("-e", `licenseFile=c:\\run\\my\\${lic.split(/[\\/]/).pop()}`);
   }

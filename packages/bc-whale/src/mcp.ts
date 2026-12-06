@@ -42,7 +42,7 @@ function loggerFor(extra: Extra): Logger {
   let progress = 0;
   let last = 0;
   return (line: string) => {
-    process.stderr.write(line.endsWith("\n") ? line : line + "\n");
+    process.stderr.write(line.endsWith("\n") ? line : `${line}\n`);
     if (token === undefined) return;
     const now = Date.now();
     if (now - last < 1000) return;

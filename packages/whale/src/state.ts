@@ -21,5 +21,5 @@ export function readState(file: string): WhaleState {
 
 export function writeState(file: string, state: WhaleState) {
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify(state, null, 2) + "\n", "utf8");
+  writeFileSync(file, `${JSON.stringify(state, null, 2)}\n`, "utf8");
 }

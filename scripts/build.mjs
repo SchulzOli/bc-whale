@@ -53,7 +53,7 @@ async function bundle({ name, entryPoints, catalog }) {
       ...files.map((file) => readFileSync(join(directory, file), "utf8").replace(/\r\n/g, "\n")),
     ].join("\n\n");
   });
-  writeFileSync(join(outdir, "THIRD-PARTY-NOTICES.txt"), notices.join("\n\n---\n\n") + "\n");
+  writeFileSync(join(outdir, "THIRD-PARTY-NOTICES.txt"), `${notices.join("\n\n---\n\n")}\n`);
   if (catalog) copyFileSync(join(repository, "catalog.json"), join(outdir, "catalog.json"));
 }
 

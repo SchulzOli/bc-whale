@@ -101,7 +101,7 @@ export async function check(repo: RepoModel, cfg: EffectiveConfig, o: BuildOptio
   if (result.succeeded && stable) {
     const validated = new Set(result.projects.map((p) => repo.projects.find((x) => x.app.name === p.name)!.app.id));
     const unchanged = before?.shared === after.shared ? before : undefined;
-    const temporary = stateFile + `.${process.pid}.tmp`;
+    const temporary = `${stateFile}.${process.pid}.tmp`;
     writeFileSync(temporary, JSON.stringify({
       shared: after.shared,
       sources: { ...unchanged?.sources, ...Object.fromEntries([...validated].map((id) => [id, after.sources[id]])) },
@@ -126,7 +126,7 @@ export async function watchChecks(root: string, run: () => Promise<unknown>, o: 
   let timer: NodeJS.Timeout | undefined;
   await new Promise<void>((resolve, reject) => {
     const watcher = watch(root, { recursive: true }, (_event, filename) => {
-      if (filename && filename.toString().split(/[\\/]/).some((p) => SKIP.has(p) || p.endsWith(".app"))) return;
+      if (filename?.toString().split(/[\\/]/).some((p) => SKIP.has(p) || p.endsWith(".app"))) return;
       pending = true;
       schedule();
     });

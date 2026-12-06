@@ -155,7 +155,7 @@ export function saveTarget(scope: "repo" | "user", repoRoot: string, name: strin
 export function forgetContainerTarget(container: string): boolean {
   const user = readIfExists(USER_CONFIG);
   const t = user.targets?.[container];
-  if (!t || t.type !== "docker" || t.container !== container) return false;
+  if (t?.type !== "docker" || t.container !== container) return false;
   editJsonFile(USER_CONFIG, ["targets", container], undefined);
   if (user.defaultTarget === container) editJsonFile(USER_CONFIG, ["defaultTarget"], undefined);
   return true;

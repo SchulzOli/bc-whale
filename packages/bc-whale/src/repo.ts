@@ -281,15 +281,15 @@ export function buildOrder(repo: RepoModel): AlProject[] {
  */
 export function selectProjects(repo: RepoModel, selectors?: string[], opts: { includeDependencies?: boolean; includeDependents?: boolean; testsOnly?: boolean; appsOnly?: boolean } = {}): AlProject[] {
   let selected: AlProject[];
-  if (!selectors || !selectors.length) selected = [...repo.projects];
+  if (!selectors?.length) selected = [...repo.projects];
   else {
     selected = [];
     for (const s of selectors) {
       const needle = s.toLowerCase().replace(/\\/g, "/");
-      const rx = needle.includes("*") ? new RegExp("^" + needle.split("*").map(escapeRx).join(".*") + "$") : undefined;
+      const rx = needle.includes("*") ? new RegExp(`^${needle.split("*").map(escapeRx).join(".*")}$`) : undefined;
       const matches = repo.projects.filter((p) => {
         const keys = [p.app.name.toLowerCase(), p.relPath.toLowerCase(), p.app.id, p.path.toLowerCase().replace(/\\/g, "/")];
-        return rx ? keys.some((k) => rx.test(k)) : keys.some((k) => k === needle || k.endsWith("/" + needle));
+        return rx ? keys.some((k) => rx.test(k)) : keys.some((k) => k === needle || k.endsWith(`/${needle}`));
       });
       if (!matches.length) throw new Error(`No AL project matches '${s}'. Known: ${repo.projects.map((p) => p.app.name).join(", ")}`);
       selected.push(...matches);

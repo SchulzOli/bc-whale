@@ -219,7 +219,7 @@ async function simulatedValidation(change: Record<string, unknown> = {}, mode = 
       FIXTURE_DIST: fileURLToPath(new URL(".", import.meta.url)), FIXTURE_OPTIONS: JSON.stringify(input),
       BC_WHALE_HOME: join(root, "home"),
     };
-    let data;
+    let data: any;
     if (transport === "mcp") {
       const client = new Client({ name: "validation-test", version: "1" });
       try {

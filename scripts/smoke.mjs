@@ -135,13 +135,11 @@ if (install) {
 }
 
 // 4. The AL MCP is repository-specific: bc-whale launches it for an AL repository (needs altool).
-{
-  try {
-    const detail = await probeStdio({ command: process.execPath, args: [join(root, "packages", "bc-whale", "runtime", "cli.js"), "almcp", "--repo", join(root, "packages", "bc-whale", "fixtures", "upgrade", "candidate")] });
-    record("mcp", "al-mcp (via bc-whale almcp)", true, detail);
-  } catch (error) {
-    record("mcp", "al-mcp (via bc-whale almcp)", false, error.message);
-  }
+try {
+  const detail = await probeStdio({ command: process.execPath, args: [join(root, "packages", "bc-whale", "runtime", "cli.js"), "almcp", "--repo", join(root, "packages", "bc-whale", "fixtures", "upgrade", "candidate")] });
+  record("mcp", "al-mcp (via bc-whale almcp)", true, detail);
+} catch (error) {
+  record("mcp", "al-mcp (via bc-whale almcp)", false, error.message);
 }
 
 // 5. Update sources answer for every tool of the profile, and GitHub sources exist.
@@ -161,7 +159,7 @@ for (const tool of full) {
 
 const failed = checks.filter((check) => !check.ok);
 const report = { install, platform: process.platform, node: process.version, home, passed: checks.length - failed.length, failed: failed.length, checks };
-writeFileSync(reportFile, JSON.stringify(report, null, 2) + "\n");
+writeFileSync(reportFile, `${JSON.stringify(report, null, 2)}\n`);
 if (process.env.GITHUB_STEP_SUMMARY) {
   const rows = checks.map((check) => `| ${check.ok ? "✅" : "❌"} | ${check.area} | ${check.name} | ${String(check.detail).replace(/\|/g, "\\|").replace(/\r?\n/g, " ").slice(0, 200)} |`);
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, [`## bc-whale smoke (${process.platform}${install ? ", install" : ", dry-run"})`, "", `${report.passed} passed, ${report.failed} failed`, "", "| | Area | Check | Detail |", "| --- | --- | --- | --- |", ...rows, ""].join("\n"));

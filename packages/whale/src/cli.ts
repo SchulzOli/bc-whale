@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { Command, Option } from "commander";
-import { type Catalog, type Profile, PROFILES, type Tool, explain, findTool, loadCatalog, pluginName, selectTools } from "./catalog.js";
+import { type Catalog, type Profile, PROFILES, type Tool, explain, findTool, loadCatalog, selectTools } from "./catalog.js";
 import { run, splitCommand } from "./exec.js";
 import { HOSTS, type HostId, type HostOptions } from "./hosts.js";
 import { launcherTools } from "./launchers.js";
@@ -25,7 +25,7 @@ const hostOptions = (): HostOptions => ({ repo: globals().repo });
 const available = (tools: Tool[]) => tools.filter((tool) => tool.status !== "planned");
 
 function print(value: unknown, text: () => string) {
-  process.stdout.write(globals().json ? JSON.stringify(value, null, 2) + "\n" : text() + "\n");
+  process.stdout.write(globals().json ? `${JSON.stringify(value, null, 2)}\n` : `${text()}\n`);
 }
 
 const table = (rows: string[][]) => {
@@ -115,15 +115,15 @@ program.command("setup [ids...]")
       }
       const planOptions: PlanOptions = { ...hostOptions(), tools, hosts, inputs, launchers };
       const result = await plan(planOptions);
-      if (options.dryRun) return print(result, () => result.steps.map(describeStep).join("\n") + `\nplanHash ${result.planHash}`);
-      process.stderr.write(result.steps.map(describeStep).join("\n") + "\n");
+      if (options.dryRun) return print(result, () => `${result.steps.map(describeStep).join("\n")}\nplanHash ${result.planHash}`);
+      process.stderr.write(`${result.steps.map(describeStep).join("\n")}\n`);
       const writes = result.steps.some((step) => step.action === "create" || step.action === "update");
       const commands = result.steps.some((step) => step.action === "run");
       if (!writes && !commands) return print({ steps: result.steps, results: [] }, () => "Nothing to change.");
       if (prompt && writes && !(await prompt.confirm("Write these MCP entries and launchers (existing host files are backed up)?"))) return print({ aborted: true }, () => "Aborted; nothing written.");
       const confirmCommands = !commands || !prompt ? true : await prompt.confirm("Run the install commands listed above?");
       const results = await apply(planOptions, result.planHash, { confirmCommands });
-      print(results, () => results.map(describeStep).join("\n") + "\nRestart the agent session, then run each tool's verify step (whale explain <id>).");
+      print(results, () => `${results.map(describeStep).join("\n")}\nRestart the agent session, then run each tool's verify step (whale explain <id>).`);
       if (results.some((step) => step.result === "failed")) process.exitCode = 1;
     } finally {
       prompt?.close();
@@ -145,10 +145,10 @@ program.command("update [ids...]")
     if (options.check || globals().json) {
       return print(rows, () => table([["ID", "INSTALLED", "LATEST", "PUBLISHED", "SOURCE"], ...rows.map((r) => [r.id, r.installed?.version ?? (r.installed?.installed ? "yes" : r.installed?.via === "unknown" ? "?" : "no"), r.latest ?? (r.error ? `error: ${r.error}` : ""), r.publishedAt?.slice(0, 10) ?? "", r.package ?? r.source])]));
     }
-    process.stderr.write(table([["ID", "INSTALLED", "LATEST", "PUBLISHED"], ...rows.map((r) => [r.id, r.installed?.version ?? (r.installed?.installed ? "yes" : "no"), r.latest ?? "", r.publishedAt?.slice(0, 10) ?? ""])]) + "\n");
+    process.stderr.write(`${table([["ID", "INSTALLED", "LATEST", "PUBLISHED"], ...rows.map((r) => [r.id, r.installed?.version ?? (r.installed?.installed ? "yes" : "no"), r.latest ?? "", r.publishedAt?.slice(0, 10) ?? ""])])}\n`);
     const commands = [...new Set(tools.filter((tool) => states.find((s) => s.id === tool.id)?.installed).flatMap((tool) => tool.update?.commands ?? []))].filter(isAllowedCommand);
     if (!commands.length) return print([], () => "No update commands to run. npx/uvx servers with @latest update on their next start; see `whale explain <id>` for the rest.");
-    process.stdout.write(commands.map((command) => `  ${command}`).join("\n") + "\n");
+    process.stdout.write(`${commands.map((command) => `  ${command}`).join("\n")}\n`);
     const prompt = options.yes ? undefined : createPrompt();
     try {
       if (prompt && !(await prompt.confirm("Run these update commands?"))) return;

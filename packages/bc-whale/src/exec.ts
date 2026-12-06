@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 export type Logger = (line: string) => void;
 
 /** Default logger writes to stderr so stdout stays clean for JSON / MCP protocol. */
-export const stderrLogger: Logger = (line) => process.stderr.write(line.endsWith("\n") ? line : line + "\n");
+export const stderrLogger: Logger = (line) => process.stderr.write(line.endsWith("\n") ? line : `${line}\n`);
 export const silentLogger: Logger = () => {};
 
 export interface ExecOptions {
@@ -165,8 +165,7 @@ export function extractTrailingJson<T = unknown>(text: string): T | undefined {
   }
   const candidates: number[] = [];
   const re = /(^|\n)[{[]/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) candidates.push(m.index + m[1].length);
+  for (const m of text.matchAll(re)) candidates.push(m.index + m[1].length);
   for (let i = candidates.length - 1; i >= 0; i--) {
     const slice = text.slice(candidates[i]).trim();
     try {

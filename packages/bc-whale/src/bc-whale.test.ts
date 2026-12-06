@@ -31,7 +31,7 @@ function app(folder: string, root: string, name: string, id: string, deps: { id:
     runtime: "18.0",
     dependencies: deps.map((d) => ({ id: d.id, name: d.name, publisher: d.publisher ?? "Contoso", version: d.version ?? "1.0.0.0" })),
   };
-  writeFileSync(join(root, folder, "app.json"), "\ufeff" + JSON.stringify(json, null, 4).replace(/\n/g, "\r\n"));
+  writeFileSync(join(root, folder, "app.json"), `\ufeff${JSON.stringify(json, null, 4).replace(/\n/g, "\r\n")}`);
 }
 
 describe("repo model", () => {

@@ -7,7 +7,7 @@ import { resolveAltool, runAltool, compareVersions } from "./altool.js";
 import { build, readDiagnostics, type Diagnostic, type BuildOptions, writeWorkspace } from "./build.js";
 import { captureInputs, check as checkInputs } from "./loop.js";
 import { verifyFixEvidence } from "./fix.js";
-import { EXPORT_FORMATS, ensureGraph, graphFailure, type GraphQueryOptions, type GraphSelection, parseQueryOutput, queryArgs, selectionArgs } from "./graph.js";
+import { type EXPORT_FORMATS, ensureGraph, graphFailure, type GraphQueryOptions, type GraphSelection, parseQueryOutput, queryArgs, selectionArgs } from "./graph.js";
 import { proxyArguments, type ProxyKind } from "./troubleshoot.js";
 import { analyzeProfileFileAsync } from "./profile-analysis.js";
 import { collectProfile, createProfileBudget, readCapture, scheduleProfile } from "./profiling.js";
@@ -370,7 +370,7 @@ export async function deps(ctx: Ctx & { target?: string; projects?: string[]; te
         results.push({ app: `${d.publisher} ${d.name}`, scheduled: false, error: e.message });
       }
     }
-    return { succeeded: results.every((r) => r.scheduled), target: name, results, note: "Installs are scheduled, not confirmed complete. " + (wantToolkit ? "Test libraries must be available in the online sandbox; BC online cannot install them from artifacts." : "") };
+    return { succeeded: results.every((r) => r.scheduled), target: name, results, note: `Installs are scheduled, not confirmed complete. ${wantToolkit ? "Test libraries must be available in the online sandbox; BC online cannot install them from artifacts." : ""}` };
   }
   return { succeeded: external.size === 0, target: name, external: [...external.values()], note: "On-prem targets: install these dependencies with your server tooling." };
 }

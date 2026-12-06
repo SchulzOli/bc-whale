@@ -120,7 +120,7 @@ export function diagnosticChanges(previous: Diagnostic[], current: Diagnostic[])
 }
 
 export function findDiagnosticLog(project: string, files: string[]): string | undefined {
-  return files.filter((f) => f.startsWith(project + "_") && /^\d{8}_\d{6}\.errorLog\.json$/i.test(f.slice(project.length + 1))).sort().at(-1);
+  return files.filter((f) => f.startsWith(`${project}_`) && /^\d{8}_\d{6}\.errorLog\.json$/i.test(f.slice(project.length + 1))).sort().at(-1);
 }
 
 async function gitInfo(root: string) {
@@ -169,7 +169,7 @@ async function buildUnlocked(repo: RepoModel, cfg: EffectiveConfig, o: BuildOpti
   for (const p of projects) {
     for (const f of readdirSync(out)) if (f.toLowerCase().startsWith(`${p.app.publisher}_${p.app.name}_`.toLowerCase()) && f.endsWith(".app")) rmSync(join(out, f), { force: true });
   }
-  const runId = new Date().toISOString().replace(/[:.]/g, "-") + "-" + randomUUID().slice(0, 8);
+  const runId = `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}`;
   const errDir = workDir(repo, "logs", runId, "errors");
   const logDir = workDir(repo, "logs", runId);
   const ws = writeWorkspace(repo, projects);

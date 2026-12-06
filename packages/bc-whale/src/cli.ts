@@ -18,7 +18,7 @@ program
 
 const list = (v: string, prev: string[] = []) => prev.concat(v.split(",").map((s) => s.trim()).filter(Boolean));
 
-function ctx<T extends object = {}>(extra?: T) {
+function ctx<T extends object = object>(extra?: T) {
   const g = program.opts();
   return { repo: g.repo as string | undefined, log: g.quiet ? undefined : stderrLogger, ...(extra as T) };
 }
@@ -26,11 +26,11 @@ function ctx<T extends object = {}>(extra?: T) {
 async function run(fn: () => Promise<unknown> | unknown) {
   try {
     const result: any = await fn();
-    if (result !== undefined) process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+    if (result !== undefined) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     if (result && (result.succeeded === false || result.ok === false)) process.exitCode = 1;
   } catch (e: any) {
     process.stderr.write(`error: ${e?.message ?? e}\n`);
-    process.stdout.write(JSON.stringify({ succeeded: false, error: e?.message ?? String(e) }) + "\n");
+    process.stdout.write(`${JSON.stringify({ succeeded: false, error: e?.message ?? String(e) })}\n`);
     process.exitCode = 1;
   }
 }
@@ -127,7 +127,7 @@ debug.command("proxy").requiredOption("--target <name>", "explicit target")
     try {
       const proxy = await api.troubleshootingProxy(ctx({ target: o.target, kind: o.kind, apiPort: o.apiPort, allowProduction: o.allowProduction }));
       const child = spawn(proxy.command, proxy.args, { cwd: proxy.cwd, env: mergeEnv(proxy.env), stdio: "inherit", windowsHide: true });
-      child.on("error", (e) => { process.stderr.write(e.message + "\n"); process.exitCode = 1; });
+      child.on("error", (e) => { process.stderr.write(`${e.message}\n`); process.exitCode = 1; });
       child.on("exit", (code) => { process.exitCode = code ?? 1; });
     } catch (e) { process.stderr.write(`error: ${e instanceof Error ? e.message : String(e)}\n`); process.exitCode = 1; }
   });
@@ -201,7 +201,7 @@ for (const name of ["check", "watch"]) {
       const stop = () => controller.abort();
       process.once("SIGINT", stop); process.once("SIGTERM", stop);
       try {
-        await watchChecks(root, () => api.check(options), { signal: controller.signal, debounceMs: o.debounceMs, onResult: (r) => process.stdout.write(JSON.stringify(r) + "\n") });
+        await watchChecks(root, () => api.check(options), { signal: controller.signal, debounceMs: o.debounceMs, onResult: (r) => process.stdout.write(`${JSON.stringify(r)}\n`) });
       } finally { process.removeListener("SIGINT", stop); process.removeListener("SIGTERM", stop); }
     }));
 }
@@ -361,7 +361,7 @@ container
   );
 for (const action of ["start", "stop", "restart", "remove"] as const) container.command(`${action} <name>`).action((name) => run(() => api.containers.action(name, action)));
 container.command("wait <name>").description("wait until the container is ready").action((name) => run(() => api.containers.wait(name, ctx().log)));
-container.command("logs <name>").option("--tail <n>", "lines", (v) => parseInt(v, 10), 200).action((name, o) => run(async () => { process.stdout.write((await api.containers.logs(name, o.tail)) + "\n"); }));
+container.command("logs <name>").option("--tail <n>", "lines", (v) => parseInt(v, 10), 200).action((name, o) => run(async () => { process.stdout.write(`${await api.containers.logs(name, o.tail)}\n`); }));
 container.command("apps <name>").description("published and installed apps")
   .option("--app-id <id>", "filter by exact app ID")
   .option("--app-name <name>", "filter by exact app name")

@@ -53,7 +53,7 @@ async function call(method: string, path: string, o: TokenOptions & { body?: unk
     body: o.body ? JSON.stringify(o.body) : undefined,
   });
   const text = await res.text();
-  let data: any = undefined;
+  let data: any ;
   try {
     data = text ? JSON.parse(text) : undefined;
   } catch {

@@ -111,7 +111,7 @@ export interface TestResult {
 
 function wildcard(patterns: string[] | undefined) {
   if (!patterns?.length) return () => true;
-  const rx = patterns.map((p) => new RegExp("^" + p.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$", "i"));
+  const rx = patterns.map((p) => new RegExp(`^${p.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "i"));
   return (...values: (string | number)[]) => values.some((v) => rx.some((r) => r.test(String(v))));
 }
 
@@ -123,7 +123,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 export function summarizeTestJson(json: unknown): { passed: number; failed: number; skipped: number; failures: TestFailure[] } {
   const acc = { passed: 0, failed: 0, skipped: 0, failures: [] as TestFailure[] };
   const visit = (value: unknown, codeunit?: string | number): void => {
-    if (Array.isArray(value)) { value.forEach((n) => visit(n, codeunit)); return; }
+    if (Array.isArray(value)) { for (const n of value) visit(n, codeunit); return; }
     const node = record(value);
     if (!node) return;
     const cu = node.codeunitId ?? node.codeUnitId ?? node.codeunit ?? codeunit;
