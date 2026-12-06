@@ -3,7 +3,7 @@ import type { Tool } from "./catalog.js";
 import { pluginName } from "./catalog.js";
 import { detectInstalled, installHint, isAllowedCommand, isAvailable } from "./commands.js";
 import { type Runner, run, splitCommand } from "./exec.js";
-import { type HostId, type HostOptions, findEquivalent, hostFile, mergeEntry, readEntries, renderEntry, substitute } from "./hosts.js";
+import { findEquivalent, type HostId, type HostOptions, hostFile, mergeEntry, readEntries, renderEntry, substitute } from "./hosts.js";
 import { launcherFiles, launcherFolder, launcherState, launcherTools, writeLauncher } from "./launchers.js";
 import { type InstalledPlugins, installedPlugins } from "./status.js";
 
@@ -41,8 +41,10 @@ export interface StepResult extends PlanStep {
   output?: string;
 }
 
-const canonical = (value: unknown): string => JSON.stringify(value, (_, item) =>
-  item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
+const canonical = (value: unknown): string =>
+  JSON.stringify(value, (_, item) =>
+    item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item,
+  );
 
 export function hashSteps(steps: PlanStep[]): string {
   return createHash("sha256").update(canonical(steps)).digest("hex");
@@ -72,7 +74,8 @@ export async function plan(options: PlanOptions): Promise<Plan> {
   const steps: PlanStep[] = [];
   const entries = new Map(options.hosts.map((host) => [host, readEntries(hostFile(host, options), host)]));
   const needsPlugins = options.tools.some((tool) => !tool.mcp && pluginName(tool));
-  const plugins = options.plugins ?? (needsPlugins ? await installedPlugins(options.runner ?? run) : { available: false, plugins: new Map(), marketplaces: "" });
+  const plugins =
+    options.plugins ?? (needsPlugins ? await installedPlugins(options.runner ?? run) : { available: false, plugins: new Map(), marketplaces: "" });
   for (const tool of options.tools) {
     if (tool.mcp) {
       const definition = substitute(tool, inputs);
@@ -130,13 +133,22 @@ async function launcherSteps(options: PlanOptions): Promise<PlanStep[]> {
   if (!tools.length) return [];
   const folder = await launcherFolder(options.runner ?? run, options.platform);
   if (!folder) return tools.map((tool) => ({ tool: tool.id, kind: "launcher", action: "blocked", detail: "npm not found; cannot locate a folder on PATH" }));
-  return tools.flatMap((tool) => launcherFiles(tool, folder, options).map((launcher): PlanStep => {
-    const state = launcherState(launcher);
-    const base = { tool: tool.id, kind: "launcher" as const, file: launcher.file };
-    if (state === "unchanged") return { ...base, action: "unchanged", detail: `Launcher ${launcher.file} is up to date` };
-    if (state === "foreign") return { ...base, action: "blocked", detail: `${launcher.file} exists and is not managed by whale; remove it to let whale manage it` };
-    return { ...base, action: state, content: launcher.content, ...(launcher.mode ? { mode: launcher.mode } : {}), detail: `${state === "create" ? "Add" : "Refresh"} launcher ${launcher.file} (puts '${tool.id}' on PATH)` };
-  }));
+  return tools.flatMap((tool) =>
+    launcherFiles(tool, folder, options).map((launcher): PlanStep => {
+      const state = launcherState(launcher);
+      const base = { tool: tool.id, kind: "launcher" as const, file: launcher.file };
+      if (state === "unchanged") return { ...base, action: "unchanged", detail: `Launcher ${launcher.file} is up to date` };
+      if (state === "foreign")
+        return { ...base, action: "blocked", detail: `${launcher.file} exists and is not managed by whale; remove it to let whale manage it` };
+      return {
+        ...base,
+        action: state,
+        content: launcher.content,
+        ...(launcher.mode ? { mode: launcher.mode } : {}),
+        detail: `${state === "create" ? "Add" : "Refresh"} launcher ${launcher.file} (puts '${tool.id}' on PATH)`,
+      };
+    }),
+  );
 }
 
 /** Re-plans with the same options and applies only when the result still hashes to the reviewed plan. */

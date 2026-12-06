@@ -1,7 +1,7 @@
-import { build } from "esbuild";
-import { copyFileSync, existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const packages = [
@@ -36,21 +36,27 @@ async function bundle({ name, entryPoints, catalog }) {
     banner: { js: 'import { createRequire as __bcWhaleCreateRequire } from "node:module"; const require = __bcWhaleCreateRequire(import.meta.url);' },
   });
 
-  const dependencies = [...new Set(Object.keys(result.metafile.inputs)
-    .map((input) => /^node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(input)?.[1])
-    .filter(Boolean))].sort();
-  const notices = dependencies.map((dependency) => {
-    const directory = join(root, "node_modules", dependency);
+  // Workspaces hoist dependencies to the repository root, so inputs may sit above the package.
+  const directories = new Map();
+  for (const input of Object.keys(result.metafile.inputs)) {
+    const match = /^(.*\bnode_modules\/((?:@[^/]+\/)?[^/]+))\//.exec(input);
+    if (match && !directories.has(match[2])) directories.set(match[2], join(root, match[1]));
+  }
+  const notices = [...directories.keys()].sort().map((dependency) => {
+    const directory = directories.get(dependency);
     const manifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
-    const files = readdirSync(directory).filter((file) => /^(licen[cs]e|notice)(\.(md|txt))?$/i.test(file)).sort();
+    const files = readdirSync(directory)
+      .filter((file) => /^(licen[cs]e|notice)(\.(md|txt))?$/i.test(file))
+      .sort();
     if (!files.length && !existsSync(join(directory, "LICENSE"))) {
       throw new Error(`Missing distribution license/notice for bundled dependency ${dependency}`);
     }
-    return [`# ${dependency}@${manifest.version} (${manifest.license ?? "see license"})`,
+    return [
+      `# ${dependency}@${manifest.version} (${manifest.license ?? "see license"})`,
       ...files.map((file) => readFileSync(join(directory, file), "utf8").replace(/\r\n/g, "\n")),
     ].join("\n\n");
   });
-  writeFileSync(join(outdir, "THIRD-PARTY-NOTICES.txt"), notices.join("\n\n---\n\n") + "\n");
+  writeFileSync(join(outdir, "THIRD-PARTY-NOTICES.txt"), `${notices.join("\n\n---\n\n")}\n`);
   if (catalog) copyFileSync(join(repository, "catalog.json"), join(outdir, "catalog.json"));
 }
 

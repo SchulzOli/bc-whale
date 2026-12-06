@@ -63,10 +63,33 @@ export interface RepoModel {
 }
 
 const TEST_DEPENDENCY_NAMES = new Set(
-  ["library assert", "test runner", "tests-testlibraries", "any", "library variable storage", "system application test library", "application test library", "permissions mock"].map((s) => s.toLowerCase()),
+  [
+    "library assert",
+    "test runner",
+    "tests-testlibraries",
+    "any",
+    "library variable storage",
+    "system application test library",
+    "application test library",
+    "permissions mock",
+  ].map((s) => s.toLowerCase()),
 );
 
-const SKIP_DIRS = new Set(["node_modules", ".git", ".bc-whale", ".alpackages", ".output", ".alcache", ".snapshots", ".worktrees", ".buildartifacts", ".dependencies", "dist", "bin", "obj"]);
+const SKIP_DIRS = new Set([
+  "node_modules",
+  ".git",
+  ".bc-whale",
+  ".alpackages",
+  ".output",
+  ".alcache",
+  ".snapshots",
+  ".worktrees",
+  ".buildartifacts",
+  ".dependencies",
+  "dist",
+  "bin",
+  "obj",
+]);
 
 export function readJsonc<T = any>(file: string): T {
   let text = readFileSync(file, "utf8");
@@ -227,9 +250,7 @@ export function loadRepo(start: string): RepoModel {
   const projects: AlProject[] = folders.map((path) => {
     const app = readAppManifest(path);
     const isTest =
-      testSet.has(path.toLowerCase()) ||
-      app.dependencies.some((d) => TEST_DEPENDENCY_NAMES.has((d.name ?? "").toLowerCase())) ||
-      /\btests?$/i.test(app.name);
+      testSet.has(path.toLowerCase()) || app.dependencies.some((d) => TEST_DEPENDENCY_NAMES.has((d.name ?? "").toLowerCase())) || /\btests?$/i.test(app.name);
     return { path, relPath: relative(root, path).replace(/\\/g, "/") || ".", app, isTest, localDependencies: [], externalDependencies: [] };
   });
   const byId = new Map(projects.map((p) => [p.app.id, p]));
@@ -279,17 +300,21 @@ export function buildOrder(repo: RepoModel): AlProject[] {
  * Resolve a user selection (names, folder paths, app ids, or globs with *) to projects.
  * With includeDependencies, all upstream in-repo dependencies are added.
  */
-export function selectProjects(repo: RepoModel, selectors?: string[], opts: { includeDependencies?: boolean; includeDependents?: boolean; testsOnly?: boolean; appsOnly?: boolean } = {}): AlProject[] {
+export function selectProjects(
+  repo: RepoModel,
+  selectors?: string[],
+  opts: { includeDependencies?: boolean; includeDependents?: boolean; testsOnly?: boolean; appsOnly?: boolean } = {},
+): AlProject[] {
   let selected: AlProject[];
-  if (!selectors || !selectors.length) selected = [...repo.projects];
+  if (!selectors?.length) selected = [...repo.projects];
   else {
     selected = [];
     for (const s of selectors) {
       const needle = s.toLowerCase().replace(/\\/g, "/");
-      const rx = needle.includes("*") ? new RegExp("^" + needle.split("*").map(escapeRx).join(".*") + "$") : undefined;
+      const rx = needle.includes("*") ? new RegExp(`^${needle.split("*").map(escapeRx).join(".*")}$`) : undefined;
       const matches = repo.projects.filter((p) => {
         const keys = [p.app.name.toLowerCase(), p.relPath.toLowerCase(), p.app.id, p.path.toLowerCase().replace(/\\/g, "/")];
-        return rx ? keys.some((k) => rx.test(k)) : keys.some((k) => k === needle || k.endsWith("/" + needle));
+        return rx ? keys.some((k) => rx.test(k)) : keys.some((k) => k === needle || k.endsWith(`/${needle}`));
       });
       if (!matches.length) throw new Error(`No AL project matches '${s}'. Known: ${repo.projects.map((p) => p.app.name).join(", ")}`);
       selected.push(...matches);
@@ -301,14 +326,22 @@ export function selectProjects(repo: RepoModel, selectors?: string[], opts: { in
     const stack = [...ids];
     while (stack.length) {
       const p = byId.get(stack.pop()!);
-      for (const d of p?.localDependencies ?? []) if (!ids.has(d)) { ids.add(d); stack.push(d); }
+      for (const d of p?.localDependencies ?? [])
+        if (!ids.has(d)) {
+          ids.add(d);
+          stack.push(d);
+        }
     }
   }
   if (opts.includeDependents) {
     let changed = true;
     while (changed) {
       changed = false;
-      for (const p of repo.projects) if (!ids.has(p.app.id) && p.localDependencies.some((d) => ids.has(d))) { ids.add(p.app.id); changed = true; }
+      for (const p of repo.projects)
+        if (!ids.has(p.app.id) && p.localDependencies.some((d) => ids.has(d))) {
+          ids.add(p.app.id);
+          changed = true;
+        }
     }
   }
   return buildOrder(repo).filter((p) => ids.has(p.app.id) && (!opts.testsOnly || p.isTest) && (!opts.appsOnly || !p.isTest));

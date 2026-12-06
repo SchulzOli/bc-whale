@@ -38,9 +38,12 @@ export async function getAdminToken(o: TokenOptions = {}): Promise<string> {
   const script = `$cliArgs = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encodedArgs}')) | ConvertFrom-Json; & az.cmd @cliArgs; exit $LASTEXITCODE`;
   const r = await (process.platform === "win32"
     ? exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { stream: false })
-    : exec("az", args, { stream: false })).catch((e) => ({ exitCode: -1, stdout: "", stderr: String(e) }));
+    : exec("az", args, { stream: false })
+  ).catch((e) => ({ exitCode: -1, stdout: "", stderr: String(e) }));
   if (r.exitCode !== 0 || !r.stdout.trim()) {
-    throw new Error(`No admin token. Run 'az login${tenant ? ` --tenant ${tenant}` : ""}', or set BC_ACCESS_TOKEN / BC_WHALE_CLIENT_ID+BC_WHALE_CLIENT_SECRET. ${r.stderr.trim()}`);
+    throw new Error(
+      `No admin token. Run 'az login${tenant ? ` --tenant ${tenant}` : ""}', or set BC_ACCESS_TOKEN / BC_WHALE_CLIENT_ID+BC_WHALE_CLIENT_SECRET. ${r.stderr.trim()}`,
+    );
   }
   return r.stdout.trim();
 }
@@ -53,7 +56,7 @@ async function call(method: string, path: string, o: TokenOptions & { body?: unk
     body: o.body ? JSON.stringify(o.body) : undefined,
   });
   const text = await res.text();
-  let data: any = undefined;
+  let data: any;
   try {
     data = text ? JSON.parse(text) : undefined;
   } catch {
@@ -72,19 +75,34 @@ export const cloud = {
   createEnvironment: (name: string, o: TokenOptions & { countryCode: string; applicationVersion?: string; ringName?: string }) =>
     call("PUT", `/applications/businesscentral/environments/${encodeURIComponent(name)}`, {
       ...o,
-      body: { environmentType: "Sandbox", countryCode: o.countryCode, ...(o.applicationVersion ? { applicationVersion: o.applicationVersion } : {}), ...(o.ringName ? { ringName: o.ringName } : {}) },
+      body: {
+        environmentType: "Sandbox",
+        countryCode: o.countryCode,
+        ...(o.applicationVersion ? { applicationVersion: o.applicationVersion } : {}),
+        ...(o.ringName ? { ringName: o.ringName } : {}),
+      },
     }),
   copyEnvironment: (source: string, target: string, o: TokenOptions) =>
     call("POST", `/applications/businesscentral/environments/${encodeURIComponent(source)}/copy`, { ...o, body: { environmentName: target, type: "Sandbox" } }),
   deleteEnvironment: (name: string, o: TokenOptions) => call("DELETE", `/applications/businesscentral/environments/${encodeURIComponent(name)}`, o),
-  operations: (name: string, o: TokenOptions) => call("GET", `/applications/businesscentral/environments/${encodeURIComponent(name)}/operations`, o).then((d) => d.value ?? d),
-  listApps: (name: string, o: TokenOptions) => call("GET", `/applications/businesscentral/environments/${encodeURIComponent(name)}/apps`, o).then((d) => d.value ?? d),
+  operations: (name: string, o: TokenOptions) =>
+    call("GET", `/applications/businesscentral/environments/${encodeURIComponent(name)}/operations`, o).then((d) => d.value ?? d),
+  listApps: (name: string, o: TokenOptions) =>
+    call("GET", `/applications/businesscentral/environments/${encodeURIComponent(name)}/apps`, o).then((d) => d.value ?? d),
   /** Install an AppSource / Microsoft app (e.g. a dependency) into an online environment. */
   installApp: (name: string, appId: string, o: TokenOptions & { version?: string }) =>
     call("POST", `/applications/businesscentral/environments/${encodeURIComponent(name)}/apps/${appId}/install`, {
       ...o,
-      body: { useEnvironmentUpdateWindow: false, acceptIsvEula: true, installOrUpdateNeededDependencies: true, ...(o.version ? { targetVersion: o.version } : {}) },
+      body: {
+        useEnvironmentUpdateWindow: false,
+        acceptIsvEula: true,
+        installOrUpdateNeededDependencies: true,
+        ...(o.version ? { targetVersion: o.version } : {}),
+      },
     }),
   uninstallApp: (name: string, appId: string, o: TokenOptions) =>
-    call("POST", `/applications/businesscentral/environments/${encodeURIComponent(name)}/apps/${appId}/uninstall`, { ...o, body: { useEnvironmentUpdateWindow: false, deleteData: false } }),
+    call("POST", `/applications/businesscentral/environments/${encodeURIComponent(name)}/apps/${appId}/uninstall`, {
+      ...o,
+      body: { useEnvironmentUpdateWindow: false, deleteData: false },
+    }),
 };

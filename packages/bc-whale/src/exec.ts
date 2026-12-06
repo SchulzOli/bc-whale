@@ -1,9 +1,9 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 
 export type Logger = (line: string) => void;
 
 /** Default logger writes to stderr so stdout stays clean for JSON / MCP protocol. */
-export const stderrLogger: Logger = (line) => process.stderr.write(line.endsWith("\n") ? line : line + "\n");
+export const stderrLogger: Logger = (line) => process.stderr.write(line.endsWith("\n") ? line : `${line}\n`);
 export const silentLogger: Logger = () => {};
 
 export interface ExecOptions {
@@ -116,8 +116,9 @@ export function exec(command: string, args: string[], options: ExecOptions = {})
           });
         });
       } else {
-        try { process.kill(-child.pid, "SIGKILL"); }
-        catch (error) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch (error) {
           if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
             cleanup();
             reject(error);
@@ -133,18 +134,36 @@ export function exec(command: string, args: string[], options: ExecOptions = {})
     options.signal?.addEventListener("abort", abort, { once: true });
     if (options.signal?.aborted) abort();
     if (options.timeoutMs) {
-      timer = setTimeout(() => { timedOut = true; stop(); }, options.timeoutMs);
+      timer = setTimeout(() => {
+        timedOut = true;
+        stop();
+      }, options.timeoutMs);
     }
     child.on("error", (err) => {
       cleanup();
       reject(err);
     });
     child.on("close", async (code, signal) => {
-      try { await termination; }
-      catch (error) { cleanup(); reject(error); return; }
+      try {
+        await termination;
+      } catch (error) {
+        cleanup();
+        reject(error);
+        return;
+      }
       cleanup();
       if (stream && pending.trim().length) log(pending);
-      resolve({ exitCode: timedOut || cancelled ? -1 : code ?? -1, stdout, stderr, output, durationMs: Date.now() - started, timedOut, cancelled, terminationError, signal: signal ?? undefined });
+      resolve({
+        exitCode: timedOut || cancelled ? -1 : (code ?? -1),
+        stdout,
+        stderr,
+        output,
+        durationMs: Date.now() - started,
+        timedOut,
+        cancelled,
+        terminationError,
+        signal: signal ?? undefined,
+      });
     });
     if (options.input !== undefined) child.stdin.end(options.input);
     else child.stdin.end();
@@ -165,8 +184,7 @@ export function extractTrailingJson<T = unknown>(text: string): T | undefined {
   }
   const candidates: number[] = [];
   const re = /(^|\n)[{[]/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) candidates.push(m.index + m[1].length);
+  for (const m of text.matchAll(re)) candidates.push(m.index + m[1].length);
   for (let i = candidates.length - 1; i >= 0; i--) {
     const slice = text.slice(candidates[i]).trim();
     try {

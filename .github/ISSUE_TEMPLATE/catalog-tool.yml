@@ -1,0 +1,28 @@
+name: Catalog tool
+description: Propose a third-party tool for the catalog, or report an outdated entry.
+labels: [catalog]
+body:
+  - type: input
+    id: tool
+    attributes:
+      label: Tool and publisher
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Official source
+      description: Publisher documentation or repository. bc-whale links to tools; it never copies or forks them.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What it is for in Business Central development
+    validations:
+      required: true
+  - type: textarea
+    id: lifecycle
+    attributes:
+      label: Setup, update, verify and auth
+      description: How the publisher says to install, update and check it, and which access it needs. See docs/CONTRACT.md.

@@ -17,7 +17,9 @@ it("cancels a running process and returns an explicit non-success outcome", asyn
     assert.equal(result.timedOut, false);
     assert.notEqual(result.exitCode, 0);
     assert.ok(result.durationMs < 6000, "cancellation includes up to five seconds of confirmed cleanup");
-  } finally { clearTimeout(timer); }
+  } finally {
+    clearTimeout(timer);
+  }
 });
 
 it("terminates a child tree holding inherited output pipes on timeout", { timeout: 10000 }, async () => {

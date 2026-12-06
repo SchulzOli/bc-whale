@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { runAltool } from "./altool.js";
 import { type EffectiveConfig, workDir } from "./config.js";
 import { type Logger, silentLogger } from "./exec.js";
-import { type AlProject, normalizeGuid, readJsonc, type RepoModel, selectProjects } from "./repo.js";
+import { type AlProject, normalizeGuid, type RepoModel, readJsonc, selectProjects } from "./repo.js";
 import type { Connection } from "./targets.js";
 
 export interface PackageManifest {
@@ -117,8 +117,16 @@ export async function downloadSymbols(
 export function copySymbolsToProjects(repo: RepoModel, projects: AlProject[]) {
   const cache = packageCacheDir(repo);
   const out = outputDir(repo);
-  const files = [...readdirSync(cache).filter((f) => f.endsWith(".app")).map((f) => join(cache, f))];
-  const built = existsSync(out) ? readdirSync(out).filter((f) => f.endsWith(".app")).map((f) => join(out, f)) : [];
+  const files = [
+    ...readdirSync(cache)
+      .filter((f) => f.endsWith(".app"))
+      .map((f) => join(cache, f)),
+  ];
+  const built = existsSync(out)
+    ? readdirSync(out)
+        .filter((f) => f.endsWith(".app"))
+        .map((f) => join(out, f))
+    : [];
   for (const p of projects) {
     const target = join(p.path, ".alpackages");
     if (!existsSync(target)) workDirAbs(target);

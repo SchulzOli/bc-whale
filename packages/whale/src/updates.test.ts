@@ -51,7 +51,9 @@ test("missing releases are not errors, results are cached for 24 hours", async (
 test("network errors are reported per tool and not cached", async () => {
   const directory = mkdtempSync(join(tmpdir(), "whale-updates-"));
   try {
-    const fake = (async () => { throw new Error("offline"); }) as typeof fetch;
+    const fake = (async () => {
+      throw new Error("offline");
+    }) as typeof fetch;
     const [result] = await checkUpdates([tool("playwright")], { fetch: fake, stateFile: join(directory, "s.json") });
     assert.equal(result.error, "offline");
   } finally {

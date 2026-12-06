@@ -3,13 +3,19 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { zipSync, strToU8 } from "fflate";
-import { scheduleProfile, collectProfile, readCapture, type ProfileClient } from "./profiling.js";
+import { strToU8, zipSync } from "fflate";
 import { exec } from "./exec.js";
+import { collectProfile, type ProfileClient, readCapture, scheduleProfile } from "./profiling.js";
 
 const scheduleId = "11111111-1111-4111-8111-111111111111";
 const text = (value: unknown) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
-const cpu = { nodes: [{ id: 1, callFrame: { functionName: "RunWorkload", scriptId: "Page_50101", url: "al-preview://test", lineNumber: 0, columnNumber: 0 } }], samples: [1], timeDeltas: [1000], startTime: 0, endTime: 1000 };
+const cpu = {
+  nodes: [{ id: 1, callFrame: { functionName: "RunWorkload", scriptId: "Page_50101", url: "al-preview://test", lineNumber: 0, columnNumber: 0 } }],
+  samples: [1],
+  timeDeltas: [1000],
+  startTime: 0,
+  endTime: 1000,
+};
 const blob = Buffer.from(zipSync({ "activity.alcpuprofile": strToU8(JSON.stringify(cpu)) })).toString("base64");
 const metadata = (count: number) => ({ scheduleId, targetSessionId: 10, capturedActivityCount: count, profilesOverview: [] });
 const proxy = { command: "unused", args: [], cwd: ".", env: {} };
@@ -17,21 +23,41 @@ const proxy = { command: "unused", args: [], cwd: ".", env: {} };
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "bc-whale-capture-"));
   const calls: { name: string; args: Record<string, unknown> }[] = [];
-  let closed = 0, attempts = 0;
+  let closed = 0,
+    attempts = 0;
   const client: ProfileClient = {
     async call(name, args) {
       calls.push({ name, args });
-      if (name === "schedule_profiling") return text({
-        scheduleId, targetSessionId: 10, startedAtUtc: "2026-11-06T10:00:00Z",
-        windowEndUtc: "2026-11-06T10:05:00Z", nextStep: "Reproduce the slow scenario now.",
-      });
+      if (name === "schedule_profiling")
+        return text({
+          scheduleId,
+          targetSessionId: 10,
+          startedAtUtc: "2026-11-06T10:00:00Z",
+          windowEndUtc: "2026-11-06T10:05:00Z",
+          nextStep: "Reproduce the slow scenario now.",
+        });
       if (++attempts === 1) return text(metadata(0));
-      return { content: [...text(metadata(1)).content, { type: "resource", resource: { uri: "alprofile://schedule/test", mimeType: "application/zip", blob } }] };
+      return {
+        content: [...text(metadata(1)).content, { type: "resource", resource: { uri: "alprofile://schedule/test", mimeType: "application/zip", blob } }],
+      };
     },
-    async read() { throw new Error("Unexpected resource read"); },
-    async close() { closed++; },
+    async read() {
+      throw new Error("Unexpected resource read");
+    },
+    async close() {
+      closed++;
+    },
   };
-  const options = { root, target: "test", targetFingerprint: "fingerprint", proxy, sessionId: 10, authorizedSession: true, timeoutMs: 2000, connect: async () => client };
+  const options = {
+    root,
+    target: "test",
+    targetFingerprint: "fingerprint",
+    proxy,
+    sessionId: 10,
+    authorizedSession: true,
+    timeoutMs: 2000,
+    connect: async () => client,
+  };
   return { root, calls, client, options, closed: () => closed, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
@@ -47,7 +73,9 @@ test("scheduling persists only non-secret identity and returns the official next
     assert.equal(f.calls[0].args.targetSessionId, 10);
     assert.ok(!readFileSync(r.captureFile, "utf8").includes("env"));
     assert.equal(f.closed(), 1);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("collection retries the same disabled schedule, archives and analyzes nonempty evidence", async () => {
@@ -60,12 +88,17 @@ test("collection retries the same disabled schedule, archives and analyzes nonem
     assert.equal(r.analysis?.profiles[0].hotspots[0].functionName, "RunWorkload");
     assert.equal(readCapture(f.root, r.id).status, "collected");
     assert.ok(r.archiveFile && readFileSync(r.archiveFile).length > 0);
-    assert.deepEqual(f.calls.slice(1).map(c => [c.name, c.args]), [
-      ["stop_schedule_and_get_profiles", { scheduleId, targetSessionId: 10 }],
-      ["stop_schedule_and_get_profiles", { scheduleId, targetSessionId: 10 }],
-    ]);
+    assert.deepEqual(
+      f.calls.slice(1).map((c) => [c.name, c.args]),
+      [
+        ["stop_schedule_and_get_profiles", { scheduleId, targetSessionId: 10 }],
+        ["stop_schedule_and_get_profiles", { scheduleId, targetSessionId: 10 }],
+      ],
+    );
     assert.equal(f.closed(), 2);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("empty collection hits one total deadline, never claims success, and remains recollectable", async () => {
@@ -79,7 +112,9 @@ test("empty collection hits one total deadline, never claims success, and remain
     assert.equal(readCapture(f.root, r.id).status, "pending");
     assert.match(r.warning ?? "", /same schedule/i);
     assert.equal(f.closed(), 2);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("authorization and target mismatches fail before connecting; capture IDs cannot escape storage", async () => {
@@ -91,7 +126,9 @@ test("authorization and target mismatches fail before connecting; capture IDs ca
     await assert.rejects(collectProfile({ ...f.options, id: scheduled.id, targetFingerprint: "different" }), /target/i);
     assert.throws(() => readCapture(f.root, "..\\escape"), /capture/i);
     assert.equal(f.closed(), 1);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("MCP failures and malformed positive captures surface errors rather than retrying or succeeding", async () => {
@@ -106,7 +143,9 @@ test("MCP failures and malformed positive captures surface errors rather than re
     const invalid = await collectProfile({ ...f.options, id: scheduled.id });
     assert.equal(invalid.succeeded, false);
     assert.match(invalid.error ?? "", /artifact|archive|resource/i);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("cancellation returns promptly even if a proxy call ignores the signal, then closes the client", async () => {
@@ -121,7 +160,9 @@ test("cancellation returns promptly even if a proxy call ignores the signal, the
     assert.equal(r.timedOut, true);
     assert.ok(Date.now() - start < 1000);
     assert.equal(f.closed(), 2);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("resource-only responses are read before proxy shutdown and identity mismatches are rejected", async () => {
@@ -129,7 +170,7 @@ test("resource-only responses are read before proxy shutdown and identity mismat
   try {
     const scheduled = await scheduleProfile(f.options);
     f.client.call = async () => text({ ...metadata(1), resourceUri: `alprofile://schedule/${scheduleId}_10_host` });
-    f.client.read = async uri => {
+    f.client.read = async (uri) => {
       assert.match(uri, /^alprofile:/);
       return { contents: [{ uri, mimeType: "application/zip", blob }] };
     };
@@ -138,7 +179,9 @@ test("resource-only responses are read before proxy shutdown and identity mismat
     const mismatch = await collectProfile({ ...f.options, id: scheduled.id });
     assert.equal(mismatch.succeeded, false);
     assert.match(mismatch.error ?? "", /identity|session/i);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("scheduling storage failure leaves no deadline handle keeping the CLI alive", { timeout: 8000 }, async () => {
@@ -153,7 +196,9 @@ catch(e) { console.log(e.message); process.exitCode=1; }`;
     assert.equal(result.exitCode, 1);
     assert.match(result.stdout, /ENOTDIR|EEXIST/);
     assert.ok(result.durationMs < 2500, `Storage failure held the process for ${result.durationMs}ms`);
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });
 
 test("recollection preserves earlier collection evidence instead of overwriting its ZIP and metadata", async () => {
@@ -166,5 +211,7 @@ test("recollection preserves earlier collection evidence instead of overwriting 
     assert.notEqual(first.archiveFile, second.archiveFile);
     assert.ok(first.archiveFile && existsSync(first.archiveFile));
     assert.ok(second.archiveFile && existsSync(second.archiveFile));
-  } finally { f.cleanup(); }
+  } finally {
+    f.cleanup();
+  }
 });

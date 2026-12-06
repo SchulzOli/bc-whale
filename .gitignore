@@ -6,3 +6,4 @@ dist/
 .env.*
 *.alcpuprofile
 smoke-report.json
+release-notes.md

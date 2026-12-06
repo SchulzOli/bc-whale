@@ -13,15 +13,24 @@ or gap-filling features, not re-implementations of existing tools.
 
 ```powershell
 npm ci --ignore-scripts
-npm --prefix packages/bc-whale ci --ignore-scripts
 npm run verify
 ```
 
-- Keep `packages/bc-whale/runtime/` in sync: run `npm run build` and commit the result.
-  CI rejects stale runtime artifacts.
+- The repository is one npm workspace: a single `npm ci` installs the root and both packages.
+- `npm run verify` lints first. `npm run format` applies Biome formatting and safe fixes.
+- Keep `packages/*/runtime/` in sync: run `npm run build` and commit the result.
+  CI rejects stale runtime artifacts. This includes Dependabot updates of bundled dependencies.
 - Add tests for behavior you change. Live BC/Docker/cloud checks go in the package's
   `EVALUATIONS.md`, run only against disposable targets you are authorized to use.
 - Never commit secrets, tenant ids, customer data, profiles or personal host configuration.
 - Catalog changes must keep the [setup smoke](.github/workflows/smoke.yml) green; run
   `node scripts/smoke.mjs --allow-blocked copilot,code` locally for a plan-only check.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:` ...).
+
+## Releasing
+
+1. Bump the version in the package's `package.json`, `plugin.json` and the marketplace entry,
+   and add a `## <version>` section to its `CHANGELOG.md` (`npm run validate` checks they agree).
+2. Merge to `main`, then tag that commit `<plugin>-v<version>`, for example `bc-whale-v0.3.2`.
+3. The [release workflow](.github/workflows/release.yml) verifies the tag and publishes a GitHub
+   release with the changelog section as notes.

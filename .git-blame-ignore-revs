@@ -1,0 +1,2 @@
+# Mechanical formatting; skip in blame with: git config blame.ignoreRevsFile .git-blame-ignore-revs
+f63183d250acad8eceac34214339440a044e81ae

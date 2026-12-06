@@ -1,0 +1,271 @@
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { release } from "node:os";
+import { join } from "node:path";
+import { USER_DIR } from "./config.js";
+import { downloadArtifacts, resolveArtifactUrl } from "./docker-artifacts.js";
+import { exec, type Logger, silentLogger } from "./exec.js";
+import { encryptWithKey, generatePassword, protectSecret, unprotectSecret } from "./secrets.js";
+
+export const DEFAULT_IMAGE_REPO = "mcr.microsoft.com/businesscentral";
+
+export interface ContainerInfo {
+  name: string;
+  status: string;
+  running: boolean;
+  healthy?: string;
+  ip?: string;
+  image: string;
+  bcVersion?: string;
+  country?: string;
+  artifactUrl?: string;
+  auth?: string;
+  useSSL: boolean;
+  username?: string;
+  managedByBcWhale: boolean;
+}
+
+export async function docker(args: string[], log: Logger = silentLogger, stream = false, signal?: AbortSignal) {
+  const r = await exec("docker", args, { log, stream, signal });
+  if (r.terminationError) throw new Error(r.terminationError);
+  signal?.throwIfAborted();
+  if (r.exitCode !== 0) throw new Error(`docker ${args[0]} failed: ${(r.stderr || r.stdout).trim()}`);
+  return r.stdout.trim();
+}
+
+export async function inspectContainer(name: string, signal?: AbortSignal): Promise<ContainerInfo> {
+  const raw = JSON.parse(await docker(["inspect", name], silentLogger, false, signal))[0];
+  const env: Record<string, string> = {};
+  for (const e of raw.Config?.Env ?? []) {
+    const i = e.indexOf("=");
+    env[e.slice(0, i).toLowerCase()] = e.slice(i + 1);
+  }
+  const nets = raw.NetworkSettings?.Networks ?? {};
+  const ip = Object.values<any>(nets)
+    .map((n) => n.IPAddress)
+    .find((x) => x) as string | undefined;
+  const labels = raw.Config?.Labels ?? {};
+  return {
+    name: String(raw.Name).replace(/^\//, ""),
+    status: raw.State?.Status,
+    running: !!raw.State?.Running,
+    healthy: raw.State?.Health?.Status,
+    ip,
+    image: raw.Config?.Image,
+    bcVersion: labels.version ?? env.artifacturl?.match(/\/(\d+\.\d+\.\d+\.\d+)\//)?.[1],
+    country: labels.country ?? env.artifacturl?.match(/\/\d+\.\d+\.\d+\.\d+\/([a-z0-9]{2})(?:[/?]|$)/i)?.[1],
+    artifactUrl: env.artifacturl,
+    auth: env.auth ?? "NavUserPassword",
+    useSSL: (env.usessl ?? "N").toUpperCase() === "Y",
+    username: env.username,
+    managedByBcWhale: labels["bc-whale"] === "1",
+  };
+}
+
+export async function listContainers(): Promise<ContainerInfo[]> {
+  // BcContainerHelper containers carry label "nav", bc-whale containers "bc-whale=1".
+  const names = new Set<string>();
+  for (const label of ["nav", "bc-whale=1"]) {
+    for (const n of (await docker(["ps", "-a", "--filter", `label=${label}`, "--format", "{{.Names}}"])).split(/\r?\n/)) if (n) names.add(n);
+  }
+  return Promise.all([...names].map((name) => inspectContainer(name)));
+}
+
+// ---------- credentials ----------
+
+function containerDir(name: string) {
+  return join(USER_DIR, "containers", name);
+}
+
+export interface ContainerCredential {
+  username: string;
+  password: string;
+}
+
+export async function saveContainerCredential(name: string, cred: ContainerCredential) {
+  const dir = containerDir(name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "credential.json"), JSON.stringify({ username: cred.username, password: await protectSecret(cred.password) }, null, 2));
+}
+
+export async function loadContainerCredential(name: string, signal?: AbortSignal): Promise<ContainerCredential | undefined> {
+  const f = join(containerDir(name), "credential.json");
+  if (!existsSync(f)) return undefined;
+  const raw = JSON.parse(readFileSync(f, "utf8"));
+  return { username: raw.username, password: await unprotectSecret(raw.password, signal) };
+}
+
+// ---------- lifecycle ----------
+
+export interface CreateContainerOptions {
+  name: string;
+  artifact: string;
+  country?: string;
+  username?: string;
+  password?: string;
+  auth?: "NavUserPassword" | "Windows";
+  memory?: string;
+  image?: string;
+  isolation?: "process" | "hyperv";
+  licenseFile?: string;
+  publishPorts?: boolean;
+  artifactCache?: string;
+  replace?: boolean;
+  wait?: boolean;
+  timeoutMinutes?: number;
+  log?: Logger;
+}
+
+/** Pick the generic image tag that matches the host OS build. */
+export function defaultImage(): { image: string; isolation: "process" | "hyperv" } {
+  const build = parseInt(release().split(".")[2] ?? "0", 10);
+  if (process.platform !== "win32") return { image: `${DEFAULT_IMAGE_REPO}:ltsc2022`, isolation: "hyperv" };
+  if (build >= 26100) return { image: `${DEFAULT_IMAGE_REPO}:ltsc2025`, isolation: "process" };
+  if (build >= 20348) return { image: `${DEFAULT_IMAGE_REPO}:ltsc2022`, isolation: "process" };
+  return { image: `${DEFAULT_IMAGE_REPO}:ltsc2022`, isolation: "hyperv" };
+}
+
+export async function createContainer(o: CreateContainerOptions) {
+  const log = o.log ?? silentLogger;
+  if (!/^[a-z][a-z0-9-]{1,14}$/i.test(o.name))
+    throw new Error("Container name must be 2-15 chars, letters/digits/hyphen, starting with a letter (NetBIOS limit).");
+  const art = await resolveArtifactUrl(o.artifact, o.country ?? "w1");
+  log(`Artifact: ${art.url}`);
+  const existing = await exec("docker", ["inspect", o.name], { stream: false });
+  if (existing.exitCode === 0) {
+    if (!o.replace) throw new Error(`Container '${o.name}' already exists. Use replace to recreate it.`);
+    log(`Removing existing container ${o.name}`);
+    await docker(["rm", "-f", o.name]);
+  }
+  const def = defaultImage();
+  const image = o.image ?? def.image;
+  const isolation = o.isolation ?? def.isolation;
+  const auth = o.auth ?? "NavUserPassword";
+  const username = o.username ?? "admin";
+  const password = o.password ?? generatePassword();
+
+  const dir = containerDir(o.name);
+  const myDir = join(dir, "my");
+  rmSync(myDir, { recursive: true, force: true });
+  mkdirSync(myDir, { recursive: true });
+  // The generic image decrypts securePassword with this key and deletes the key file afterwards.
+  const key = randomBytes(32);
+  // SetupVariables.ps1 reads it with Get-Content and casts to byte[] -> one decimal byte per line.
+  writeFileSync(join(myDir, "aes.key"), `${Array.from(key).join("\r\n")}\r\n`);
+  const securePassword = await encryptWithKey(password, key);
+
+  const cache = o.artifactCache ?? (process.platform === "win32" ? "C:\\bcartifacts.cache" : undefined);
+  if (cache) {
+    mkdirSync(cache, { recursive: true });
+    await downloadArtifacts(art.url, cache, log);
+  }
+
+  const args = [
+    "run",
+    "-d",
+    "--name",
+    o.name,
+    "--hostname",
+    o.name,
+    "--isolation",
+    isolation,
+    "--memory",
+    o.memory ?? "8G",
+    "--restart",
+    "unless-stopped",
+    "--label",
+    "bc-whale=1",
+    "-v",
+    `${myDir}:c:\\run\\my`,
+    "-e",
+    "accept_eula=Y",
+    "-e",
+    "accept_outdated=Y",
+    "-e",
+    `artifactUrl=${art.url}`,
+    "-e",
+    `auth=${auth}`,
+    "-e",
+    `username=${username}`,
+    "-e",
+    `securePassword=${securePassword}`,
+    "-e",
+    "passwordKeyFile=c:\\run\\my\\aes.key",
+    "-e",
+    "removePasswordKeyFile=Y",
+    "-e",
+    "useSSL=N",
+    "-e",
+    "enableApiServices=Y",
+    "-e",
+    "ExitOnError=N",
+  ];
+  if (art.type === "sandbox") args.push("-e", "isBcSandbox=Y");
+  if (cache) args.push("-v", `${cache}:c:\\dl`);
+  if (o.licenseFile) {
+    const lic = join(myDir, `license${o.licenseFile.toLowerCase().endsWith(".flf") ? ".flf" : ".bclicense"}`);
+    writeFileSync(lic, readFileSync(o.licenseFile));
+    args.push("-e", `licenseFile=c:\\run\\my\\${lic.split(/[\\/]/).pop()}`);
+  }
+  if (o.publishPorts) args.push("-p", "80:80", "-p", "7048:7048", "-p", "7049:7049", "-p", "7085:7085", "-p", "7086:7086");
+  args.push(image);
+
+  await saveContainerCredential(o.name, { username, password });
+  log(`Starting container ${o.name} (${image}, ${isolation})`);
+  await docker(args);
+  const result = { name: o.name, artifactUrl: art.url, version: art.version, country: art.country, image, username, auth };
+  if (o.wait === false) return { ...result, ready: false };
+  await waitForContainer(o.name, { timeoutMinutes: o.timeoutMinutes ?? 60, log });
+  const info = await inspectContainer(o.name);
+  return { ...result, ready: true, ip: info.ip, webClient: `http://${info.ip}/BC/` };
+}
+
+export async function waitForContainer(name: string, o: { timeoutMinutes?: number; log?: Logger } = {}) {
+  const log = o.log ?? silentLogger;
+  const deadline = Date.now() + (o.timeoutMinutes ?? 60) * 60_000;
+  let printed = 0;
+  for (;;) {
+    const logs = await exec("docker", ["logs", name], { stream: false });
+    const lines = (logs.stdout + logs.stderr).split(/\r?\n/).filter((l) => l.trim());
+    for (const l of lines.slice(printed)) log(`[${name}] ${l}`);
+    printed = lines.length;
+    if (lines.some((l) => l.includes("Ready for connections!"))) return;
+    const fatal = lines.find((l) => /^ERROR|Initializing\.\.\. failed|Exception/i.test(l.trim()));
+    const scriptError = lines.findIndex((l) => /^at .*C:\\Run\\\w+\.ps1: line \d+/i.test(l.trim()));
+    if (scriptError > 0) throw new Error(`Container ${name} setup failed: ${lines.slice(Math.max(0, scriptError - 3), scriptError + 1).join(" | ")}`);
+    const info = await inspectContainer(name);
+    if (!info.running) throw new Error(`Container ${name} stopped during setup. ${fatal ?? ""}`);
+    if (Date.now() > deadline) throw new Error(`Timeout waiting for container ${name} to become ready.`);
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+}
+
+export async function containerAction(name: string, action: "start" | "stop" | "restart" | "remove") {
+  if (action === "remove") {
+    await docker(["rm", "-f", name]);
+    rmSync(containerDir(name), { recursive: true, force: true });
+    return { name, removed: true };
+  }
+  await docker([action, name]);
+  return { name, action };
+}
+
+export async function containerLogs(name: string, tail = 200) {
+  const r = await exec("docker", ["logs", "--tail", String(tail), name], { stream: false });
+  return (r.stdout + r.stderr).trim();
+}
+
+/** Run a PowerShell script inside the container with the NAV/BC management cmdlets loaded. */
+export async function invokeInContainer(name: string, script: string, log: Logger = silentLogger) {
+  const prelude =
+    "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue';" +
+    // prompt.ps1 is the image's own module loader and knows every BC version's admin module layout.
+    ". 'c:\\run\\prompt.ps1' -silent *> $null;";
+  const encoded = Buffer.from(prelude + script, "utf16le").toString("base64");
+  const r = await exec("docker", ["exec", name, "powershell", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", encoded], {
+    log,
+    stream: true,
+  });
+  if (r.exitCode !== 0) throw new Error(`Script in container ${name} failed: ${(r.stderr || r.stdout).trim().split(/\r?\n/).slice(-5).join(" | ")}`);
+  return r.stdout;
+}

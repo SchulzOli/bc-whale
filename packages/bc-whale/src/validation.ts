@@ -8,10 +8,12 @@ export interface ValidationApp {
 }
 
 export function assertUpgradeApps(baseline: ValidationApp[], candidate: ValidationApp[]): void {
-  const valid = (apps: ValidationApp[]) => apps.length > 0 &&
+  const valid = (apps: ValidationApp[]) =>
+    apps.length > 0 &&
     new Set(apps.map((a) => a.id.toLowerCase())).size === apps.length &&
-    apps.every((a) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(a.id) &&
-      a.name.trim() && a.publisher.trim() && /^\d+\.\d+\.\d+\.\d+$/.test(a.version));
+    apps.every(
+      (a) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(a.id) && a.name.trim() && a.publisher.trim() && /^\d+\.\d+\.\d+\.\d+$/.test(a.version),
+    );
   if (!valid(baseline) || !valid(candidate) || baseline.length !== candidate.length) {
     throw new Error("Upgrade requires matching nonempty unique app identities and four-part numeric versions.");
   }
@@ -34,10 +36,21 @@ export function assertInstalledApps(expected: ValidationApp[], installed: Valida
 
 export function assertTestSelection(codeunits: unknown, selectors: string[], methods: string[]): void {
   if (!Array.isArray(codeunits)) throw new Error("Test discovery returned no codeunits.");
-  const selected = codeunits.filter((c) => selectors.some((s) => s.toLowerCase() === String(c.id).toLowerCase() || s.toLowerCase() === String(c.name).toLowerCase()) &&
-    Array.isArray(c.methods) && c.methods.some((t: { name?: unknown }) => typeof t.name === "string" && methods.map((m) => m.toLowerCase()).includes(t.name.toLowerCase())));
-  if (selectors.some((s) => !selected.some((c) => s.toLowerCase() === String(c.id).toLowerCase() || s.toLowerCase() === String(c.name).toLowerCase())) ||
-      methods.some((m) => !selected.some((c) => Array.isArray(c.methods) && c.methods.some((t: { name?: unknown }) => typeof t.name === "string" && t.name.toLowerCase() === m.toLowerCase())))) {
+  const selected = codeunits.filter(
+    (c) =>
+      selectors.some((s) => s.toLowerCase() === String(c.id).toLowerCase() || s.toLowerCase() === String(c.name).toLowerCase()) &&
+      Array.isArray(c.methods) &&
+      c.methods.some((t: { name?: unknown }) => typeof t.name === "string" && methods.map((m) => m.toLowerCase()).includes(t.name.toLowerCase())),
+  );
+  if (
+    selectors.some((s) => !selected.some((c) => s.toLowerCase() === String(c.id).toLowerCase() || s.toLowerCase() === String(c.name).toLowerCase())) ||
+    methods.some(
+      (m) =>
+        !selected.some(
+          (c) => Array.isArray(c.methods) && c.methods.some((t: { name?: unknown }) => typeof t.name === "string" && t.name.toLowerCase() === m.toLowerCase()),
+        ),
+    )
+  ) {
     throw new Error("Every explicit codeunit/method selector must resolve before deployment.");
   }
 }

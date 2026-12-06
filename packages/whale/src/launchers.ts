@@ -1,8 +1,8 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Tool } from "./catalog.js";
-import { copilotHome } from "./hosts.js";
 import type { Runner } from "./exec.js";
+import { copilotHome } from "./hosts.js";
 
 /** Marker that identifies files whale may overwrite; anything else in the folder is left alone. */
 const MARKER = "managed by whale";

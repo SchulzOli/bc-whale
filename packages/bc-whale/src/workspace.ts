@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { applyEdits, modify, parse, type ParseError } from "jsonc-parser";
+import { applyEdits, modify, type ParseError, parse } from "jsonc-parser";
 import type { Target } from "./config.js";
 import { type RepoModel, selectProjects } from "./repo.js";
 import type { Connection } from "./targets.js";
@@ -83,7 +83,13 @@ export function updateVersions(repo: RepoModel, o: VersionOptions) {
  * Create/refresh a launch.json configuration named "bc-whale: <target>" in every project,
  * preserving all other configurations and comments.
  */
-export function writeLaunchConfigs(repo: RepoModel, targetName: string, target: Target, connection: Connection, o: { projects?: string[]; startupObjectId?: number } = {}) {
+export function writeLaunchConfigs(
+  repo: RepoModel,
+  targetName: string,
+  target: Target,
+  connection: Connection,
+  o: { projects?: string[]; startupObjectId?: number } = {},
+) {
   const name = `bc-whale: ${targetName}`;
   const written: string[] = [];
   for (const p of selectProjects(repo, o.projects)) {

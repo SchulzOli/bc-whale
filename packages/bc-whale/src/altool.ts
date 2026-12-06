@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { exec, extractTrailingJson, type ExecResult, type Logger, displayCommand, silentLogger } from "./exec.js";
+import { displayCommand, type ExecResult, exec, extractTrailingJson, type Logger, silentLogger } from "./exec.js";
 
 export interface AltoolInfo {
   path: string;
@@ -21,18 +21,19 @@ export function compareVersions(a: string, b: string): number {
 }
 
 function extensionCandidates(): { path: string; version: string }[] {
-  const roots = [
-    join(homedir(), ".vscode", "extensions"),
-    join(homedir(), ".vscode-insiders", "extensions"),
-    join(homedir(), ".vscode-server", "extensions"),
-  ];
+  const roots = [join(homedir(), ".vscode", "extensions"), join(homedir(), ".vscode-insiders", "extensions"), join(homedir(), ".vscode-server", "extensions")];
   const found: { path: string; version: string }[] = [];
   for (const root of roots) {
     if (!existsSync(root)) continue;
     for (const dir of readdirSync(root)) {
       const m = /^ms-dynamics-smb\.al-(\d+\.\d+\.\d+)/i.exec(dir);
       if (!m) continue;
-      for (const rel of [["bin", "altool.exe"], ["bin", "win32", "altool.exe"], ["bin", "linux", "altool"], ["bin", "darwin", "altool"]]) {
+      for (const rel of [
+        ["bin", "altool.exe"],
+        ["bin", "win32", "altool.exe"],
+        ["bin", "linux", "altool"],
+        ["bin", "darwin", "altool"],
+      ]) {
         const p = join(root, dir, ...rel);
         if (existsSync(p)) {
           found.push({ path: p, version: m[1] });

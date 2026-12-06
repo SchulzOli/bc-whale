@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { assertUpgradeApps, assertInstalledApps, assertTestSelection, runValidationStages } from "./validation.js";
+import { assertInstalledApps, assertTestSelection, assertUpgradeApps, runValidationStages } from "./validation.js";
 
 const app = { id: "11111111-1111-1111-1111-111111111111", name: "Probe", publisher: "Validation", version: "1.0.0.0" };
 const next = { ...app, version: "1.1.0.0" };
@@ -25,11 +25,34 @@ it("requires installed identity and exact version; published-only or duplicate i
 it("runs stages in order and persists each transition before reporting success", async () => {
   const calls: string[] = [];
   const saved: string[][] = [];
-  const report = await runValidationStages([
-    { name: "baseline", run: async () => { calls.push("baseline"); return { status: "passed", evidence: { version: app.version } }; } },
-    { name: "seed", run: async () => { calls.push("seed"); return { status: "passed" }; } },
-    { name: "upgrade", run: async () => { calls.push("upgrade"); return { status: "passed" }; } },
-  ], (r) => { saved.push(r.stages.map((s) => s.status)); });
+  const report = await runValidationStages(
+    [
+      {
+        name: "baseline",
+        run: async () => {
+          calls.push("baseline");
+          return { status: "passed", evidence: { version: app.version } };
+        },
+      },
+      {
+        name: "seed",
+        run: async () => {
+          calls.push("seed");
+          return { status: "passed" };
+        },
+      },
+      {
+        name: "upgrade",
+        run: async () => {
+          calls.push("upgrade");
+          return { status: "passed" };
+        },
+      },
+    ],
+    (r) => {
+      saved.push(r.stages.map((s) => s.status));
+    },
+  );
   assert.equal(report.succeeded, true);
   assert.deepEqual(calls, ["baseline", "seed", "upgrade"]);
   assert.deepEqual(saved[0], ["not-run", "not-run", "not-run"]);
@@ -40,10 +63,19 @@ it("runs stages in order and persists each transition before reporting success",
 for (const status of ["failed", "blocked"] as const) {
   it(`preserves ${status} evidence and does not run later stages`, async () => {
     let touched = false;
-    const report = await runValidationStages([
-      { name: "prepare", run: async () => ({ status, reason: "no execution verified" }) },
-      { name: "publish", run: async () => { touched = true; return { status: "passed" }; } },
-    ], () => {});
+    const report = await runValidationStages(
+      [
+        { name: "prepare", run: async () => ({ status, reason: "no execution verified" }) },
+        {
+          name: "publish",
+          run: async () => {
+            touched = true;
+            return { status: "passed" };
+          },
+        },
+      ],
+      () => {},
+    );
     assert.equal(report.succeeded, false);
     assert.equal(report.status, status);
     assert.equal(report.stages[1].status, "not-run");
@@ -52,10 +84,18 @@ for (const status of ["failed", "blocked"] as const) {
 }
 
 it("archives thrown operation failures without claiming rollback or running more stages", async () => {
-  const report = await runValidationStages([
-    { name: "publish", run: async () => { throw new Error("Publish timed out; inspect target state."); } },
-    { name: "verify", run: async () => ({ status: "passed" }) },
-  ], () => {});
+  const report = await runValidationStages(
+    [
+      {
+        name: "publish",
+        run: async () => {
+          throw new Error("Publish timed out; inspect target state.");
+        },
+      },
+      { name: "verify", run: async () => ({ status: "passed" }) },
+    ],
+    () => {},
+  );
   assert.equal(report.status, "failed");
   assert.match(report.stages[0].reason ?? "", /timed out/);
   assert.equal(report.stages[1].status, "not-run");

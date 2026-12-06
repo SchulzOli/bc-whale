@@ -24,7 +24,11 @@ export const run: Runner = (command, args, options = {}) =>
     };
     const windows = process.platform === "win32";
     const child = windows
-      ? spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `"${[command, ...args].join(" ")}"`], { windowsHide: true, windowsVerbatimArguments: true, stdio: ["ignore", "pipe", "pipe"] })
+      ? spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `"${[command, ...args].join(" ")}"`], {
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        })
       : spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
     const timer = setTimeout(() => {
       child.kill();

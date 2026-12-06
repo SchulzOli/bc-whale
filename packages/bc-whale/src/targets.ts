@@ -60,7 +60,8 @@ export async function resolveConnection(target: Target, signal?: AbortSignal): P
     }
     case "docker": {
       const info = await inspectContainer(target.container, signal);
-      if (!info.running) throw new Error(`Container '${target.container}' is not running (${info.status}). Start it with 'bc-whale container start ${target.container}'.`);
+      if (!info.running)
+        throw new Error(`Container '${target.container}' is not running (${info.status}). Start it with 'bc-whale container start ${target.container}'.`);
       // SSL containers use a certificate issued for the container name (hosts entry required); plain HTTP works via IP.
       const host = info.useSSL ? `https://${info.name}` : `http://${info.ip}`;
       const isWindows = (info.auth ?? "").toLowerCase() === "windows";
@@ -70,7 +71,10 @@ export async function resolveConnection(target: Target, signal?: AbortSignal): P
         const cred = await loadContainerCredential(info.name, signal);
         const user = cred?.username ?? process.env.BC_SERVER_USERNAME ?? info.username;
         const pw = cred?.password ?? process.env.BC_SERVER_PASSWORD;
-        if (!user || !pw) throw new Error(`No stored credential for container '${info.name}'. Set BC_SERVER_USERNAME/BC_SERVER_PASSWORD or run 'bc-whale container credential ${info.name}'.`);
+        if (!user || !pw)
+          throw new Error(
+            `No stored credential for container '${info.name}'. Set BC_SERVER_USERNAME/BC_SERVER_PASSWORD or run 'bc-whale container credential ${info.name}'.`,
+          );
         env.BC_SERVER_USERNAME = user;
         env.BC_SERVER_PASSWORD = pw;
       }

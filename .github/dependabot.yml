@@ -1,0 +1,21 @@
+version: 2
+updates:
+  # One lockfile for the root and both workspaces.
+  # Runtime dependencies are bundled into packages/*/runtime: after such an update,
+  # run `npm run build` on the PR branch and commit the result, or CI rejects it as stale.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      runtime:
+        dependency-type: production
+      tooling:
+        dependency-type: development
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

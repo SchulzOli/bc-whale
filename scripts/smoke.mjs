@@ -21,7 +21,14 @@ const PROBE_TIMEOUT_MS = Number(option("--probe-timeout-ms", "240000"));
 
 // A brand-new user: host files, plugin state, pipx and dotnet tools all live in this folder.
 const home = mkdtempSync(join(tmpdir(), "bc-whale-smoke-"));
-const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming"), BC_WHALE_HOME: join(home, ".bc-whale"), COPILOT_HOME: join(home, ".copilot") };
+const env = {
+  ...process.env,
+  HOME: home,
+  USERPROFILE: home,
+  APPDATA: join(home, "AppData", "Roaming"),
+  BC_WHALE_HOME: join(home, ".bc-whale"),
+  COPILOT_HOME: join(home, ".copilot"),
+};
 delete env.BC_WHALE_CATALOG;
 // What `pipx ensurepath` and the .NET tool installer add for a real user.
 env.PATH = [join(home, ".local", "bin"), join(home, ".dotnet", "tools"), env.PATH ?? env.Path].join(delimiter);
@@ -52,7 +59,12 @@ const full = catalog.tools.filter((tool) => ["core", "recommended", "optional"].
 // 1. Setup of the full profile on a fresh profile.
 const setup = whale("setup", "--profile", "full", "--host", "copilot", "vscode", ...INPUTS, "--yes", ...(install ? [] : ["--dry-run"]));
 const steps = install ? setup.json : setup.json?.steps;
-record("setup", `whale setup --profile full${install ? "" : " --dry-run"}`, Array.isArray(steps), Array.isArray(steps) ? `${steps.length} steps` : setup.stderr.trim().slice(-500));
+record(
+  "setup",
+  `whale setup --profile full${install ? "" : " --dry-run"}`,
+  Array.isArray(steps),
+  Array.isArray(steps) ? `${steps.length} steps` : setup.stderr.trim().slice(-500),
+);
 for (const step of steps ?? []) {
   const outcome = step.result ?? step.action;
   if (outcome === "failed") record("setup", `${step.tool}${step.host ? ` -> ${step.host}` : ""}`, false, (step.output ?? step.detail).slice(-500));
@@ -93,7 +105,12 @@ async function probeHttp(server) {
   const response = await fetch(server.url, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "bc-whale-smoke", version: "1.0.0" } } }),
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "bc-whale-smoke", version: "1.0.0" } },
+    }),
     signal: AbortSignal.timeout(60_000),
   });
   // Servers behind OAuth answer 401/403 without a token: reachable, auth is the host's job.
@@ -103,22 +120,27 @@ async function probeHttp(server) {
 
 const servers = definitions();
 for (let index = 0; index < servers.length; index += 3) {
-  await Promise.all(servers.slice(index, index + 3).map(async (server) => {
-    try {
-      const detail = server.url ? await probeHttp(server) : await probeStdio(server);
-      record("mcp", server.id, true, detail);
-    } catch (error) {
-      record("mcp", server.id, false, error.message);
-    }
-  }));
+  await Promise.all(
+    servers.slice(index, index + 3).map(async (server) => {
+      try {
+        const detail = server.url ? await probeHttp(server) : await probeStdio(server);
+        record("mcp", server.id, true, detail);
+      } catch (error) {
+        record("mcp", server.id, false, error.message);
+      }
+    }),
+  );
 }
 
 // 3b. MCP servers shipped inside installed Copilot plugins start from the installed copy.
 if (install) {
   const pluginsRoot = join(env.COPILOT_HOME, "installed-plugins");
   const pluginDirs = existsSync(pluginsRoot)
-    ? readdirSync(pluginsRoot).flatMap((marketplace) => readdirSync(join(pluginsRoot, marketplace), { withFileTypes: true })
-      .filter((entry) => entry.isDirectory()).map((entry) => join(pluginsRoot, marketplace, entry.name)))
+    ? readdirSync(pluginsRoot).flatMap((marketplace) =>
+        readdirSync(join(pluginsRoot, marketplace), { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => join(pluginsRoot, marketplace, entry.name)),
+      )
     : [];
   for (const dir of pluginDirs) {
     const mcpFile = join(dir, "mcp.json");
@@ -135,13 +157,14 @@ if (install) {
 }
 
 // 4. The AL MCP is repository-specific: bc-whale launches it for an AL repository (needs altool).
-{
-  try {
-    const detail = await probeStdio({ command: process.execPath, args: [join(root, "packages", "bc-whale", "runtime", "cli.js"), "almcp", "--repo", join(root, "packages", "bc-whale", "fixtures", "upgrade", "candidate")] });
-    record("mcp", "al-mcp (via bc-whale almcp)", true, detail);
-  } catch (error) {
-    record("mcp", "al-mcp (via bc-whale almcp)", false, error.message);
-  }
+try {
+  const detail = await probeStdio({
+    command: process.execPath,
+    args: [join(root, "packages", "bc-whale", "runtime", "cli.js"), "almcp", "--repo", join(root, "packages", "bc-whale", "fixtures", "upgrade", "candidate")],
+  });
+  record("mcp", "al-mcp (via bc-whale almcp)", true, detail);
+} catch (error) {
+  record("mcp", "al-mcp (via bc-whale almcp)", false, error.message);
 }
 
 // 5. Update sources answer for every tool of the profile, and GitHub sources exist.
@@ -150,7 +173,11 @@ for (const tool of full) {
   const info = updates.find((entry) => entry.id === tool.id);
   record("updates", tool.id, info !== undefined && !info.error, info?.error ?? info?.latest ?? info?.source ?? "missing");
 }
-const headers = { accept: "application/vnd.github+json", "user-agent": "bc-whale-smoke", ...(process.env.GITHUB_TOKEN ? { authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}) };
+const headers = {
+  accept: "application/vnd.github+json",
+  "user-agent": "bc-whale-smoke",
+  ...(process.env.GITHUB_TOKEN ? { authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
+};
 for (const tool of full) {
   const slug = tool.source && /^https:\/\/github\.com\/([^/]+\/[^/#?]+)/.exec(tool.source)?.[1];
   if (!slug) continue;
@@ -161,10 +188,25 @@ for (const tool of full) {
 
 const failed = checks.filter((check) => !check.ok);
 const report = { install, platform: process.platform, node: process.version, home, passed: checks.length - failed.length, failed: failed.length, checks };
-writeFileSync(reportFile, JSON.stringify(report, null, 2) + "\n");
+writeFileSync(reportFile, `${JSON.stringify(report, null, 2)}\n`);
 if (process.env.GITHUB_STEP_SUMMARY) {
-  const rows = checks.map((check) => `| ${check.ok ? "✅" : "❌"} | ${check.area} | ${check.name} | ${String(check.detail).replace(/\|/g, "\\|").replace(/\r?\n/g, " ").slice(0, 200)} |`);
-  appendFileSync(process.env.GITHUB_STEP_SUMMARY, [`## bc-whale smoke (${process.platform}${install ? ", install" : ", dry-run"})`, "", `${report.passed} passed, ${report.failed} failed`, "", "| | Area | Check | Detail |", "| --- | --- | --- | --- |", ...rows, ""].join("\n"));
+  const rows = checks.map(
+    (check) =>
+      `| ${check.ok ? "✅" : "❌"} | ${check.area} | ${check.name} | ${String(check.detail).replace(/\|/g, "\\|").replace(/\r?\n/g, " ").slice(0, 200)} |`,
+  );
+  appendFileSync(
+    process.env.GITHUB_STEP_SUMMARY,
+    [
+      `## bc-whale smoke (${process.platform}${install ? ", install" : ", dry-run"})`,
+      "",
+      `${report.passed} passed, ${report.failed} failed`,
+      "",
+      "| | Area | Check | Detail |",
+      "| --- | --- | --- | --- |",
+      ...rows,
+      "",
+    ].join("\n"),
+  );
 }
 process.stderr.write(`\n${report.passed} passed, ${report.failed} failed. Report: ${reportFile}\n`);
 process.exit(failed.length ? 1 : 0);

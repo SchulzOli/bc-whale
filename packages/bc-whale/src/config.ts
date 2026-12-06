@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { applyEdits, modify } from "jsonc-parser";
-import { readJsonc, type RepoModel } from "./repo.js";
+import { type RepoModel, readJsonc } from "./repo.js";
 
 export type TargetType = "docker" | "cloud" | "onprem";
 
@@ -115,8 +115,9 @@ export function loadConfig(repo: RepoModel): EffectiveConfig {
     ...repoCfg,
     country: pick("country") ?? alGo?.country ?? "w1",
     analyzers: pick("analyzers") ?? (analyzersFromVsCode.size ? [...analyzersFromVsCode] : analyzersFromAlGo),
-    ruleset: repoCfg.ruleset ? resolve(repo.root, repoCfg.ruleset) : user.ruleset ?? rulesetFromAlGo ?? rulesetFromVsCode,
-    customAnalyzers: (repoCfg.customAnalyzers?.map((c) => resolve(repo.root, c)) ?? user.customAnalyzers ?? [...new Set([...customFromAlGo, ...customFromVsCode])]),
+    ruleset: repoCfg.ruleset ? resolve(repo.root, repoCfg.ruleset) : (user.ruleset ?? rulesetFromAlGo ?? rulesetFromVsCode),
+    customAnalyzers: repoCfg.customAnalyzers?.map((c) => resolve(repo.root, c)) ??
+      user.customAnalyzers ?? [...new Set([...customFromAlGo, ...customFromVsCode])],
     failOn: pick("failOn") ?? alGo?.failOn ?? "error",
     targets,
     defaultTarget: repoCfg.defaultTarget ?? user.defaultTarget,
@@ -126,7 +127,10 @@ export function loadConfig(repo: RepoModel): EffectiveConfig {
 
 export function resolveTargetName(cfg: EffectiveConfig, name?: string): { name: string; target: Target } {
   const n = name ?? cfg.defaultTarget ?? (Object.keys(cfg.targets).length === 1 ? Object.keys(cfg.targets)[0] : undefined);
-  if (!n) throw new Error(`No target given and no defaultTarget configured. Known targets: ${Object.keys(cfg.targets).join(", ") || "(none) - add one with 'bc-whale target add'"}`);
+  if (!n)
+    throw new Error(
+      `No target given and no defaultTarget configured. Known targets: ${Object.keys(cfg.targets).join(", ") || "(none) - add one with 'bc-whale target add'"}`,
+    );
   const t = cfg.targets[n];
   if (!t) throw new Error(`Unknown target '${n}'. Known: ${Object.keys(cfg.targets).join(", ") || "(none)"}`);
   return { name: n, target: t };
@@ -155,7 +159,7 @@ export function saveTarget(scope: "repo" | "user", repoRoot: string, name: strin
 export function forgetContainerTarget(container: string): boolean {
   const user = readIfExists(USER_CONFIG);
   const t = user.targets?.[container];
-  if (!t || t.type !== "docker" || t.container !== container) return false;
+  if (t?.type !== "docker" || t.container !== container) return false;
   editJsonFile(USER_CONFIG, ["targets", container], undefined);
   if (user.defaultTarget === container) editJsonFile(USER_CONFIG, ["defaultTarget"], undefined);
   return true;

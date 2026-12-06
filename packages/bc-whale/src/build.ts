@@ -1,5 +1,5 @@
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveAltool, runAltool } from "./altool.js";
@@ -79,14 +79,15 @@ export function parseDiagnostics(value: unknown, root: string, project: string):
     const properties = object(issue.properties);
     if (properties.isSuppressedInSource === "True" || properties.isSuppressedInSource === true) return [];
     const severity = properties.severity;
-    if (severity !== "Error" && severity !== "Warning" && severity !== "Info" && severity !== "Hidden") throw new Error(`Unknown diagnostic severity '${severity}'`);
+    if (severity !== "Error" && severity !== "Warning" && severity !== "Info" && severity !== "Hidden")
+      throw new Error(`Unknown diagnostic severity '${severity}'`);
     const message = issue.shortMessage ?? issue.fullMessage;
     if (typeof issue.ruleId !== "string" || typeof message !== "string") throw new Error("Diagnostic is missing ruleId/message");
     const locations = Array.isArray(issue.locations) ? issue.locations : [];
     const target = locations.length ? object(locations[0]).analysisTarget : undefined;
     const loc = Array.isArray(target) && target.length ? object(target[0]) : undefined;
     const region = loc?.region ? object(loc.region) : {};
-    const number = (key: string) => typeof region[key] === "number" ? region[key] as number : undefined;
+    const number = (key: string) => (typeof region[key] === "number" ? (region[key] as number) : undefined);
     const line = number("startLine");
     let file: string | undefined;
     let source: Diagnostic["source"];
@@ -98,15 +99,39 @@ export function parseDiagnostics(value: unknown, root: string, project: string):
         const content = readFileSync(absolute);
         const lines = content.toString("utf8").split(/\r?\n/);
         const startLine = Math.max(1, line - 2);
-        source = { uri: pathToFileURL(absolute).href, sha256: createHash("sha256").update(content).digest("hex"), startLine, text: lines.slice(startLine - 1, line + 2).join("\n").trimEnd() };
+        source = {
+          uri: pathToFileURL(absolute).href,
+          sha256: createHash("sha256").update(content).digest("hex"),
+          startLine,
+          text: lines
+            .slice(startLine - 1, line + 2)
+            .join("\n")
+            .trimEnd(),
+        };
       }
     }
     const diagnostic: Omit<Diagnostic, "id"> = {
-      project, severity, ruleId: issue.ruleId, message, file, line,
-      column: number("startColumn"), endLine: number("endLine"), endColumn: number("endColumn"),
-      helpLink: typeof properties.helpLink === "string" ? properties.helpLink : undefined, source,
+      project,
+      severity,
+      ruleId: issue.ruleId,
+      message,
+      file,
+      line,
+      column: number("startColumn"),
+      endLine: number("endLine"),
+      endColumn: number("endColumn"),
+      helpLink: typeof properties.helpLink === "string" ? properties.helpLink : undefined,
+      source,
     };
-    return [{ ...diagnostic, id: createHash("sha256").update(JSON.stringify([project, severity, issue.ruleId, message, file, line, diagnostic.column])).digest("hex").slice(0, 24) }];
+    return [
+      {
+        ...diagnostic,
+        id: createHash("sha256")
+          .update(JSON.stringify([project, severity, issue.ruleId, message, file, line, diagnostic.column]))
+          .digest("hex")
+          .slice(0, 24),
+      },
+    ];
   });
 }
 
@@ -115,12 +140,20 @@ export function buildSucceeded(exitCode: number, complete: boolean, projects: Bu
 }
 
 export function diagnosticChanges(previous: Diagnostic[], current: Diagnostic[]) {
-  const before = new Set(previous.map((d) => d.id)), after = new Set(current.map((d) => d.id));
-  return { added: [...after].filter((id) => !before.has(id)), resolved: [...before].filter((id) => !after.has(id)), unchanged: [...after].filter((id) => before.has(id)).length };
+  const before = new Set(previous.map((d) => d.id)),
+    after = new Set(current.map((d) => d.id));
+  return {
+    added: [...after].filter((id) => !before.has(id)),
+    resolved: [...before].filter((id) => !after.has(id)),
+    unchanged: [...after].filter((id) => before.has(id)).length,
+  };
 }
 
 export function findDiagnosticLog(project: string, files: string[]): string | undefined {
-  return files.filter((f) => f.startsWith(project + "_") && /^\d{8}_\d{6}\.errorLog\.json$/i.test(f.slice(project.length + 1))).sort().at(-1);
+  return files
+    .filter((f) => f.startsWith(`${project}_`) && /^\d{8}_\d{6}\.errorLog\.json$/i.test(f.slice(project.length + 1)))
+    .sort()
+    .at(-1);
 }
 
 async function gitInfo(root: string) {
@@ -138,17 +171,25 @@ export function writeWorkspace(repo: RepoModel, projects: AlProject[], name = "b
 export async function build(repo: RepoModel, cfg: EffectiveConfig, o: BuildOptions = {}): Promise<BuildResult> {
   const lock = join(workDir(repo), "build.lock");
   let fd: number;
-  try { fd = openSync(lock, "wx"); }
-  catch (e) {
-    if (e && typeof e === "object" && "code" in e && e.code === "EEXIST") throw new Error(`Build already running. Lock: ${lock}. Remove only after confirming its owning process is stopped.`);
+  try {
+    fd = openSync(lock, "wx");
+  } catch (e) {
+    if (e && typeof e === "object" && "code" in e && e.code === "EEXIST")
+      throw new Error(`Build already running. Lock: ${lock}. Remove only after confirming its owning process is stopped.`);
     throw e;
   }
-  try { writeFileSync(fd, String(process.pid)); return await buildUnlocked(repo, cfg, o); }
-  finally { closeSync(fd); rmSync(lock); }
+  try {
+    writeFileSync(fd, String(process.pid));
+    return await buildUnlocked(repo, cfg, o);
+  } finally {
+    closeSync(fd);
+    rmSync(lock);
+  }
 }
 
 async function buildUnlocked(repo: RepoModel, cfg: EffectiveConfig, o: BuildOptions): Promise<BuildResult> {
-  if (o.maxDiagnostics !== undefined && (!Number.isInteger(o.maxDiagnostics) || o.maxDiagnostics < 0)) throw new Error("maxDiagnostics must be a non-negative integer");
+  if (o.maxDiagnostics !== undefined && (!Number.isInteger(o.maxDiagnostics) || o.maxDiagnostics < 0))
+    throw new Error("maxDiagnostics must be a non-negative integer");
   if (o.timeoutMs !== undefined && (!Number.isInteger(o.timeoutMs) || o.timeoutMs <= 0)) throw new Error("timeoutMs must be a positive integer");
   const log = o.log ?? silentLogger;
   const started = Date.now();
@@ -167,9 +208,10 @@ async function buildUnlocked(repo: RepoModel, cfg: EffectiveConfig, o: BuildOpti
   }
   // Remove previous outputs of the projects being built so dependents never compile against stale apps.
   for (const p of projects) {
-    for (const f of readdirSync(out)) if (f.toLowerCase().startsWith(`${p.app.publisher}_${p.app.name}_`.toLowerCase()) && f.endsWith(".app")) rmSync(join(out, f), { force: true });
+    for (const f of readdirSync(out))
+      if (f.toLowerCase().startsWith(`${p.app.publisher}_${p.app.name}_`.toLowerCase()) && f.endsWith(".app")) rmSync(join(out, f), { force: true });
   }
-  const runId = new Date().toISOString().replace(/[:.]/g, "-") + "-" + randomUUID().slice(0, 8);
+  const runId = `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 8)}`;
   const errDir = workDir(repo, "logs", runId, "errors");
   const logDir = workDir(repo, "logs", runId);
   const ws = writeWorkspace(repo, projects);
@@ -197,10 +239,15 @@ async function buildUnlocked(repo: RepoModel, cfg: EffectiveConfig, o: BuildOpti
     let issues: Diagnostic[] = [];
     if (!errFile) problems.push(`Missing diagnostic log for ${p.app.name}`);
     else {
-      try { issues = parseDiagnostics(JSON.parse(readFileSync(join(errDir, errFile), "utf8")), repo.root, p.app.name); }
-      catch (e) { problems.push(`${p.app.name}: ${e instanceof Error ? e.message : String(e)}`); }
+      try {
+        issues = parseDiagnostics(JSON.parse(readFileSync(join(errDir, errFile), "utf8")), repo.root, p.app.name);
+      } catch (e) {
+        problems.push(`${p.app.name}: ${e instanceof Error ? e.message : String(e)}`);
+      }
     }
-    let errors = 0, warnings = 0, infos = 0;
+    let errors = 0,
+      warnings = 0,
+      infos = 0;
     for (const i of issues) {
       const sev = i.severity;
       if (sev === "Error") errors++;
@@ -221,7 +268,10 @@ async function buildUnlocked(repo: RepoModel, cfg: EffectiveConfig, o: BuildOpti
   const complete = problems.length === 0;
   const reportFile = join(logDir, "diagnostics.json");
   const latestFile = join(workDir(repo), "latest-build.json");
-  const scope = projects.map((p) => p.app.id).sort().join(",");
+  const scope = projects
+    .map((p) => p.app.id)
+    .sort()
+    .join(",");
   let changes: BuildResult["diagnosticChanges"];
   if (complete && existsSync(latestFile)) {
     const previous: BuildResult & { scope: string } = JSON.parse(readFileSync(latestFile, "utf8"));
@@ -240,9 +290,21 @@ async function buildUnlocked(repo: RepoModel, cfg: EffectiveConfig, o: BuildOpti
     logFolder: logDir,
     skippedAnalyzers: undefined,
     resolvedAnalyzers: analyzerResolution.resolved,
-    output: r.exitCode !== 0 || !complete || projectResults.some((p) => !p.appFile) ? [...problems, r.timedOut ? "Compiler timed out." : "", lastLines(r.output, 40)].filter(Boolean).join("\n") : undefined,
-    exitCode: r.exitCode, timedOut: r.timedOut, terminationError: r.terminationError, complete, totalDiagnostics: diagnostics.length,
-    omittedDiagnostics: 0, reportFile, runId, command: r.command, commit: git.commit, diagnosticChanges: changes,
+    output:
+      r.exitCode !== 0 || !complete || projectResults.some((p) => !p.appFile)
+        ? [...problems, r.timedOut ? "Compiler timed out." : "", lastLines(r.output, 40)].filter(Boolean).join("\n")
+        : undefined,
+    exitCode: r.exitCode,
+    timedOut: r.timedOut,
+    terminationError: r.terminationError,
+    complete,
+    totalDiagnostics: diagnostics.length,
+    omittedDiagnostics: 0,
+    reportFile,
+    runId,
+    command: r.command,
+    commit: git.commit,
+    diagnosticChanges: changes,
   };
   writeFileSync(reportFile, JSON.stringify(result, null, 2));
   writeFileSync(latestFile, JSON.stringify({ ...result, diagnostics: [], scope }, null, 2));
@@ -250,13 +312,27 @@ async function buildUnlocked(repo: RepoModel, cfg: EffectiveConfig, o: BuildOpti
   return { ...result, diagnostics: visible.slice(0, max), omittedDiagnostics: diagnostics.length - Math.min(visible.length, max) };
 }
 
-export function readDiagnostics(repo: RepoModel, o: { runId?: string; offset?: number; limit?: number; severity?: Diagnostic["severity"]; project?: string } = {}) {
-  const offset = o.offset ?? 0, limit = o.limit ?? 100;
-  if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("offset must be non-negative; limit must be between 1 and 200");
+export function readDiagnostics(
+  repo: RepoModel,
+  o: { runId?: string; offset?: number; limit?: number; severity?: Diagnostic["severity"]; project?: string } = {},
+) {
+  const offset = o.offset ?? 0,
+    limit = o.limit ?? 100;
+  if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 200)
+    throw new Error("offset must be non-negative; limit must be between 1 and 200");
   if (o.runId && !/^[a-zA-Z0-9-]+$/.test(o.runId)) throw new Error("Invalid runId");
-  const reportFile: string = o.runId ? join(workDir(repo), "logs", o.runId, "diagnostics.json") :
-    (JSON.parse(readFileSync(join(workDir(repo), "latest-build.json"), "utf8")) as BuildResult).reportFile;
+  const reportFile: string = o.runId
+    ? join(workDir(repo), "logs", o.runId, "diagnostics.json")
+    : (JSON.parse(readFileSync(join(workDir(repo), "latest-build.json"), "utf8")) as BuildResult).reportFile;
   const report: BuildResult = JSON.parse(readFileSync(reportFile, "utf8"));
   const filtered = report.diagnostics.filter((d) => (!o.severity || d.severity === o.severity) && (!o.project || d.project === o.project));
-  return { runId: report.runId, reportFile, complete: report.complete, total: filtered.length, offset, nextOffset: offset + limit < filtered.length ? offset + limit : undefined, diagnostics: filtered.slice(offset, offset + limit) };
+  return {
+    runId: report.runId,
+    reportFile,
+    complete: report.complete,
+    total: filtered.length,
+    offset,
+    nextOffset: offset + limit < filtered.length ? offset + limit : undefined,
+    diagnostics: filtered.slice(offset, offset + limit),
+  };
 }

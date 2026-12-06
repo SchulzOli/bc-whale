@@ -48,7 +48,16 @@ export async function publish(repo: RepoModel, connection: Connection, o: Publis
     log(`Publishing ${p.app.name} ${p.app.version}`);
     const r = await runAltool<any>(args, { log, env: connection.env, timeoutMs: o.timeoutMs ?? 600_000 });
     const ok = r.exitCode === 0 && r.json?.succeeded !== false;
-    result.apps.push({ name: p.app.name, version: p.app.version, file, succeeded: ok, durationMs: r.durationMs, exitCode: r.exitCode, timedOut: r.timedOut, message: ok ? r.json?.message : r.timedOut ? "Publish timed out; inspect target state before retrying." : r.json?.message ?? lastLines(r.output) });
+    result.apps.push({
+      name: p.app.name,
+      version: p.app.version,
+      file,
+      succeeded: ok,
+      durationMs: r.durationMs,
+      exitCode: r.exitCode,
+      timedOut: r.timedOut,
+      message: ok ? r.json?.message : r.timedOut ? "Publish timed out; inspect target state before retrying." : (r.json?.message ?? lastLines(r.output)),
+    });
     if (!ok) {
       result.succeeded = false;
       if (o.stopOnError ?? true) break;
@@ -111,19 +120,31 @@ export interface TestResult {
 
 function wildcard(patterns: string[] | undefined) {
   if (!patterns?.length) return () => true;
-  const rx = patterns.map((p) => new RegExp("^" + p.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$", "i"));
+  const rx = patterns.map(
+    (p) =>
+      new RegExp(
+        `^${p
+          .split("*")
+          .map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+          .join(".*")}$`,
+        "i",
+      ),
+  );
   return (...values: (string | number)[]) => values.some((v) => rx.some((r) => r.test(String(v))));
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
 /** Count method outcomes, not enclosing suite summaries; reject unrecognised outcomes. */
 export function summarizeTestJson(json: unknown): { passed: number; failed: number; skipped: number; failures: TestFailure[] } {
   const acc = { passed: 0, failed: 0, skipped: 0, failures: [] as TestFailure[] };
   const visit = (value: unknown, codeunit?: string | number): void => {
-    if (Array.isArray(value)) { value.forEach((n) => visit(n, codeunit)); return; }
+    if (Array.isArray(value)) {
+      for (const n of value) visit(n, codeunit);
+      return;
+    }
     const node = record(value);
     if (!node) return;
     const cu = node.codeunitId ?? node.codeUnitId ?? node.codeunit ?? codeunit;
@@ -139,23 +160,37 @@ export function summarizeTestJson(json: unknown): { passed: number; failed: numb
         const stack = node.callStack ?? node.stackTrace;
         acc.failures.push({
           codeunit: typeof cu === "string" || typeof cu === "number" ? cu : undefined,
-          method, message: typeof message === "string" ? message : undefined,
+          method,
+          message: typeof message === "string" ? message : undefined,
           callStack: typeof stack === "string" ? stack : undefined,
         });
       } else if (["skip", "skipped", "inconclusive", "ignored"].includes(o)) acc.skipped++;
       else throw new Error(`Unknown test outcome '${outcome}' for ${method}`);
       return;
     }
-    for (const [k, v] of Object.entries(node)) if (v && typeof v === "object" && k !== "properties") visit(v, typeof cu === "string" || typeof cu === "number" ? cu : undefined);
+    for (const [k, v] of Object.entries(node))
+      if (v && typeof v === "object" && k !== "properties") visit(v, typeof cu === "string" || typeof cu === "number" ? cu : undefined);
   };
   visit(json);
   return acc;
 }
 
-export function testExecutionSucceeded(exitCode: number, json: unknown, summary: { passed: number; failed: number; skipped: number }, expected: number): boolean {
+export function testExecutionSucceeded(
+  exitCode: number,
+  json: unknown,
+  summary: { passed: number; failed: number; skipped: number },
+  expected: number,
+): boolean {
   const data = record(json);
-  return exitCode === 0 && !!data && data.succeeded !== false && expected > 0 &&
-    summary.passed > 0 && summary.failed === 0 && summary.passed + summary.skipped >= expected;
+  return (
+    exitCode === 0 &&
+    !!data &&
+    data.succeeded !== false &&
+    expected > 0 &&
+    summary.passed > 0 &&
+    summary.failed === 0 &&
+    summary.passed + summary.skipped >= expected
+  );
 }
 
 export async function runTests(repo: RepoModel, connection: Connection, o: TestOptions = {}): Promise<TestResult> {
@@ -166,7 +201,12 @@ export async function runTests(repo: RepoModel, connection: Connection, o: TestO
   const resultsDir = workDir(repo, "testresults");
   const cuFilter = wildcard(o.codeunits);
   const mFilter = wildcard(o.methods);
-  const result: TestResult = { succeeded: projects.length > 0, target: connection.summary, projects: [], message: projects.length ? undefined : "No test projects selected; no execution was verified." };
+  const result: TestResult = {
+    succeeded: projects.length > 0,
+    target: connection.summary,
+    projects: [],
+    message: projects.length ? undefined : "No test projects selected; no execution was verified.",
+  };
   for (const p of projects) {
     if (budget.timedOut() || budget.cancelled()) {
       result.succeeded = false;
@@ -190,7 +230,14 @@ export async function runTests(repo: RepoModel, connection: Connection, o: TestO
       break;
     }
     if (listed.exitCode !== 0 || listed.json?.succeeded === false || !Array.isArray(listed.json?.codeunits)) {
-      result.projects.push({ name: p.app.name, codeunits: 0, methods: 0, succeeded: false, failures: [], message: `Test discovery failed: ${lastLines(listed.output)}` });
+      result.projects.push({
+        name: p.app.name,
+        codeunits: 0,
+        methods: 0,
+        succeeded: false,
+        failures: [],
+        message: `Test discovery failed: ${lastLines(listed.output)}`,
+      });
       result.succeeded = false;
       break;
     }
@@ -200,7 +247,14 @@ export async function runTests(repo: RepoModel, connection: Connection, o: TestO
       .filter((g: any) => g.testMethods.length);
     const methodCount = groups.reduce((n: number, g: any) => n + g.testMethods.length, 0);
     if (!groups.length) {
-      result.projects.push({ name: p.app.name, codeunits: 0, methods: 0, succeeded: false, failures: [], message: "No matching tests; no execution was verified." });
+      result.projects.push({
+        name: p.app.name,
+        codeunits: 0,
+        methods: 0,
+        succeeded: false,
+        failures: [],
+        message: "No matching tests; no execution was verified.",
+      });
       result.succeeded = false;
       break;
     }
@@ -211,7 +265,17 @@ export async function runTests(repo: RepoModel, connection: Connection, o: TestO
     const args = ["runtests", "--testgroups", groupsFile, ...connection.args];
     const company = o.company ?? connection.company;
     if (company) args.push("--company", company);
-    if (o.coverage && o.coverage !== "none") args.push("--coverage", o.coverage, "--coverage-output", workDir(repo, "coverage", p.app.id), "--coverage-format", "cobertura", "--coverage-source-root", p.path);
+    if (o.coverage && o.coverage !== "none")
+      args.push(
+        "--coverage",
+        o.coverage,
+        "--coverage-output",
+        workDir(repo, "coverage", p.app.id),
+        "--coverage-format",
+        "cobertura",
+        "--coverage-source-root",
+        p.path,
+      );
     log(`Running ${methodCount} test method(s) in ${groups.length} codeunit(s) of ${p.app.name}`);
     if (budget.timedOut() || budget.cancelled()) {
       result.succeeded = false;
@@ -224,8 +288,11 @@ export async function runTests(repo: RepoModel, connection: Connection, o: TestO
     writeFileSync(resultFile, r.json ? JSON.stringify(r.json, null, 2) : r.output);
     let parseError: string | undefined;
     let s = { passed: 0, failed: 0, skipped: 0, failures: [] as TestFailure[] };
-    try { s = summarizeTestJson(r.json); }
-    catch (e) { parseError = e instanceof Error ? e.message : String(e); }
+    try {
+      s = summarizeTestJson(r.json);
+    } catch (e) {
+      parseError = e instanceof Error ? e.message : String(e);
+    }
     const ok = !r.timedOut && !r.cancelled && !parseError && testExecutionSucceeded(r.exitCode, r.json, s, methodCount);
     result.projects.push({
       name: p.app.name,
@@ -237,8 +304,18 @@ export async function runTests(repo: RepoModel, connection: Connection, o: TestO
       succeeded: ok,
       failures: s.failures.slice(0, 50),
       resultFile,
-      exitCode: r.exitCode, timedOut: r.timedOut, cancelled: r.cancelled, terminationError: r.terminationError,
-      message: ok ? undefined : parseError ?? (r.cancelled ? "Test execution cancelled." : r.timedOut ? "Test execution timed out." : `Failed, empty or incomplete test execution (exit ${r.exitCode}); expected at least ${methodCount} outcomes. ${lastLines(r.output)}`),
+      exitCode: r.exitCode,
+      timedOut: r.timedOut,
+      cancelled: r.cancelled,
+      terminationError: r.terminationError,
+      message: ok
+        ? undefined
+        : (parseError ??
+          (r.cancelled
+            ? "Test execution cancelled."
+            : r.timedOut
+              ? "Test execution timed out."
+              : `Failed, empty or incomplete test execution (exit ${r.exitCode}); expected at least ${methodCount} outcomes. ${lastLines(r.output)}`)),
     });
     if (!ok) result.succeeded = false;
     if (r.timedOut || r.cancelled) {

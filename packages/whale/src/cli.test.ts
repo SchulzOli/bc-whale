@@ -11,7 +11,14 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 const here = dirname(fileURLToPath(import.meta.url));
 
 function isolatedEnv(home: string): Record<string, string> {
-  return { ...process.env as Record<string, string>, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData"), BC_WHALE_HOME: join(home, ".bc-whale"), COPILOT_HOME: join(home, ".copilot") };
+  return {
+    ...(process.env as Record<string, string>),
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: join(home, "AppData"),
+    BC_WHALE_HOME: join(home, ".bc-whale"),
+    COPILOT_HOME: join(home, ".copilot"),
+  };
 }
 
 function cli(home: string, ...args: string[]) {
@@ -42,11 +49,20 @@ test("CLI setup, status and doctor accept tool ids", () => {
   try {
     const dry = cli(home, "--json", "setup", "microsoft-learn", "--host", "vscode", "--yes", "--dry-run");
     assert.equal(dry.status, 0, dry.stderr);
-    assert.deepEqual(JSON.parse(dry.stdout).steps.map((s: { tool: string }) => s.tool), ["microsoft-learn"]);
+    assert.deepEqual(
+      JSON.parse(dry.stdout).steps.map((s: { tool: string }) => s.tool),
+      ["microsoft-learn"],
+    );
     const statusRun = cli(home, "--json", "status", "microsoft-learn", "playwright");
-    assert.deepEqual(JSON.parse(statusRun.stdout).map((s: { id: string }) => s.id), ["microsoft-learn", "playwright"]);
+    assert.deepEqual(
+      JSON.parse(statusRun.stdout).map((s: { id: string }) => s.id),
+      ["microsoft-learn", "playwright"],
+    );
     const doctorRun = cli(home, "--json", "doctor", "playwright");
-    assert.deepEqual(JSON.parse(doctorRun.stdout).map((r: { executable: string }) => r.executable), ["npx"]);
+    assert.deepEqual(
+      JSON.parse(doctorRun.stdout).map((r: { executable: string }) => r.executable),
+      ["npx"],
+    );
     assert.equal(cli(home, "status", "nope").status, 1);
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -73,7 +89,15 @@ test("MCP server exposes the whale tools and rejects unreviewed plans", { timeou
   try {
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(here, "mcp.js")], env: isolatedEnv(home), stderr: "pipe" }));
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((tool) => tool.name).sort(), ["whale_apply", "whale_doctor", "whale_explain", "whale_list", "whale_plan", "whale_status", "whale_updates"]);
+    assert.deepEqual(tools.map((tool) => tool.name).sort(), [
+      "whale_apply",
+      "whale_doctor",
+      "whale_explain",
+      "whale_list",
+      "whale_plan",
+      "whale_status",
+      "whale_updates",
+    ]);
     const rejected = await client.callTool({ name: "whale_apply", arguments: { planHash: "0".repeat(64), confirmCommands: true } });
     assert.equal(rejected.isError, true);
     const planned = await client.callTool({ name: "whale_plan", arguments: { tools: ["microsoft-learn"], hosts: ["copilot"] } });

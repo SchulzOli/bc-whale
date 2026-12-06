@@ -607,5 +607,11 @@ npm test           # build + node:test unit tests
 ```
 
 Source layout: `src/repo.ts` (repo model), `config.ts`, `symbols.ts`, `build.ts`, `deploy.ts` (publish + tests),
-`docker.ts`, `targets.ts`, `cloud.ts`, `workspace.ts` (versions, launch.json), `api.ts` (service layer),
-`cli.ts`, `mcp.ts`.
+`targets.ts`, `cloud.ts`, `workspace.ts` (versions, launch.json).
+
+- `docker.ts` is a facade over `docker-artifacts.ts`, `docker-containers.ts` and `docker-apps.ts`.
+- `api.ts` is the service layer; it re-exports `api-lifecycle.ts`, `api-fix.ts`, `api-profile.ts`, `api-graph.ts`
+  and `api-hosts.ts` (MCP host registration). Import from `api.js`.
+- `cli.ts` and `mcp.ts` only start up. Commands live in `cli-commands-*.ts`, tools in `mcp-tools-*.ts`, grouped the
+  same way. A new MCP tool needs a CLI command (or the reverse) and an entry in `cli-mcp-parity.test.ts`.
+- `mcp-response.ts` keeps tool results within the MCP response limit.
