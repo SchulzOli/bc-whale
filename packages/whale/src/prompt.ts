@@ -16,11 +16,14 @@ export function createPrompt(input: NodeJS.ReadableStream = process.stdin, outpu
       for (const [index, option] of options.entries()) output.write(`  ${index + 1}. ${defaults.includes(option) ? "[x]" : "[ ]"} ${option}\n`);
       const answer = await ask(`${question} (numbers separated by commas, Enter keeps [x]): `);
       if (!answer) return defaults;
-      return answer.split(/[\s,]+/).filter(Boolean).map((token) => {
-        const option = options[Number(token) - 1];
-        if (!option) throw new Error(`Invalid choice: ${token}`);
-        return option;
-      });
+      return answer
+        .split(/[\s,]+/)
+        .filter(Boolean)
+        .map((token) => {
+          const option = options[Number(token) - 1];
+          if (!option) throw new Error(`Invalid choice: ${token}`);
+          return option;
+        });
     },
     async select(question: string, options: string[], fallback: string): Promise<string> {
       const answer = await ask(`${question} [${options.join("/")}] (${fallback}): `);

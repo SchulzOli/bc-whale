@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 
 export type Logger = (line: string) => void;
 
@@ -116,8 +116,9 @@ export function exec(command: string, args: string[], options: ExecOptions = {})
           });
         });
       } else {
-        try { process.kill(-child.pid, "SIGKILL"); }
-        catch (error) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch (error) {
           if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
             cleanup();
             reject(error);
@@ -133,18 +134,36 @@ export function exec(command: string, args: string[], options: ExecOptions = {})
     options.signal?.addEventListener("abort", abort, { once: true });
     if (options.signal?.aborted) abort();
     if (options.timeoutMs) {
-      timer = setTimeout(() => { timedOut = true; stop(); }, options.timeoutMs);
+      timer = setTimeout(() => {
+        timedOut = true;
+        stop();
+      }, options.timeoutMs);
     }
     child.on("error", (err) => {
       cleanup();
       reject(err);
     });
     child.on("close", async (code, signal) => {
-      try { await termination; }
-      catch (error) { cleanup(); reject(error); return; }
+      try {
+        await termination;
+      } catch (error) {
+        cleanup();
+        reject(error);
+        return;
+      }
       cleanup();
       if (stream && pending.trim().length) log(pending);
-      resolve({ exitCode: timedOut || cancelled ? -1 : code ?? -1, stdout, stderr, output, durationMs: Date.now() - started, timedOut, cancelled, terminationError, signal: signal ?? undefined });
+      resolve({
+        exitCode: timedOut || cancelled ? -1 : (code ?? -1),
+        stdout,
+        stderr,
+        output,
+        durationMs: Date.now() - started,
+        timedOut,
+        cancelled,
+        terminationError,
+        signal: signal ?? undefined,
+      });
     });
     if (options.input !== undefined) child.stdin.end(options.input);
     else child.stdin.end();

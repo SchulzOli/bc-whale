@@ -12,7 +12,9 @@ export async function probeStdio(server, env, timeoutMs) {
   const transport = new StdioClientTransport({ command: server.command, args: server.args ?? [], env, stderr: "pipe" });
   transport.stderr?.on("data", (chunk) => (stderr = (stderr + chunk).slice(-2000)));
   let timer;
-  const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no tool list within ${timeoutMs / 1000}s`)), timeoutMs); });
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no tool list within ${timeoutMs / 1000}s`)), timeoutMs);
+  });
   try {
     const options = { timeout: timeoutMs };
     const { tools } = await Promise.race([client.connect(transport, options).then(() => client.listTools(undefined, options)), deadline]);

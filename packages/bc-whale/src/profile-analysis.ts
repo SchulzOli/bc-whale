@@ -9,24 +9,38 @@ const MAX_FILE = 64 * 1024 * 1024;
 const MAX_EXPANDED = 128 * 1024 * 1024;
 const number = z.number().finite().nonnegative();
 const frameSchema = z.object({
-  functionName: z.string(), scriptId: z.string(), url: z.string(),
-  lineNumber: z.number().int(), columnNumber: z.number().int(),
+  functionName: z.string(),
+  scriptId: z.string(),
+  url: z.string(),
+  lineNumber: z.number().int(),
+  columnNumber: z.number().int(),
 });
 const cpuSchema = z.object({
-  nodes: z.array(z.object({
-    id: z.number().int().positive(), callFrame: frameSchema,
-    children: z.array(z.number().int().positive()).optional(),
-  })).max(200_000),
+  nodes: z
+    .array(
+      z.object({
+        id: z.number().int().positive(),
+        callFrame: frameSchema,
+        children: z.array(z.number().int().positive()).optional(),
+      }),
+    )
+    .max(200_000),
   samples: z.array(z.number().int().positive()).max(2_000_000),
   timeDeltas: z.array(number).max(2_000_000),
-  startTime: number, endTime: number,
-  totalMemoryUsed: number.optional(), totalObjectCount: number.optional(),
+  startTime: number,
+  endTime: number,
+  totalMemoryUsed: number.optional(),
+  totalObjectCount: number.optional(),
 });
 const activitySchema = z.object({
-  activityId: z.string(), activityDescription: z.string().optional(),
-  activityDurationMs: number.optional(), sampledAlCallsDurationMs: number.optional(),
-  sqlStatementCount: number.optional(), sqlCallDurationMs: number.optional(),
-  httpCallCount: number.optional(), httpCallDurationMs: number.optional(),
+  activityId: z.string(),
+  activityDescription: z.string().optional(),
+  activityDurationMs: number.optional(),
+  sampledAlCallsDurationMs: number.optional(),
+  sqlStatementCount: number.optional(),
+  sqlCallDurationMs: number.optional(),
+  httpCallCount: number.optional(),
+  httpCallDurationMs: number.optional(),
 });
 export const activityOverviewSchema = z.array(activitySchema).max(1000);
 
@@ -82,10 +96,13 @@ export function analyzeCpuProfile(input: unknown, name: string, top = 10) {
     if (!value) {
       const f = nodes.get(id)!.callFrame;
       value = {
-        functionName: f.functionName, object: f.scriptId, url: f.url, lineNumber: f.lineNumber,
-        kind: /^(?:SELECT|INSERT|UPDATE|DELETE|EXEC|WITH)\b/i.test(f.functionName) ? "sql"
-          : f.functionName.startsWith("(") ? "runtime" : "al",
-        selfMs: 0, inclusiveMs: 0,
+        functionName: f.functionName,
+        object: f.scriptId,
+        url: f.url,
+        lineNumber: f.lineNumber,
+        kind: /^(?:SELECT|INSERT|UPDATE|DELETE|EXEC|WITH)\b/i.test(f.functionName) ? "sql" : f.functionName.startsWith("(") ? "runtime" : "al",
+        selfMs: 0,
+        inclusiveMs: 0,
       };
       totals.set(key, value);
     }
@@ -94,10 +111,14 @@ export function analyzeCpuProfile(input: unknown, name: string, top = 10) {
   let idleMs = 0;
   let sampledDurationMs = 0;
   for (let i = 0; i < cpu.samples.length; i++) {
-    const id = cpu.samples[i], ms = cpu.timeDeltas[i] / 1000;
+    const id = cpu.samples[i],
+      ms = cpu.timeDeltas[i] / 1000;
     if (!nodes.has(id)) throw new Error(`${name}: unknown sampled node ${id}.`);
     sampledDurationMs += ms;
-    if (idle(id)) { idleMs += ms; continue; }
+    if (idle(id)) {
+      idleMs += ms;
+      continue;
+    }
     entry(id).selfMs += ms;
     const counted = new Set<string>();
     let ancestor: number | undefined = id;
@@ -116,15 +137,28 @@ export function analyzeCpuProfile(input: unknown, name: string, top = 10) {
   if (cpu.samples.length < 100) warnings.push("Sparse samples (<100): capture evidence, not a reliable benchmark.");
   if (!cpu.samples.length) warnings.push("No CPU samples captured; runtime profiling is unverified.");
   const bytes = cpu.totalMemoryUsed;
-  const sessionMemory = bytes === undefined ? undefined : {
-    bytes, objects: cpu.totalObjectCount,
-    display: bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GiB`
-      : bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(2)} MiB`
-      : bytes >= 1024 ? `${(bytes / 1024).toFixed(2)} KiB` : `${bytes} bytes`,
-  };
+  const sessionMemory =
+    bytes === undefined
+      ? undefined
+      : {
+          bytes,
+          objects: cpu.totalObjectCount,
+          display:
+            bytes >= 1024 ** 3
+              ? `${(bytes / 1024 ** 3).toFixed(2)} GiB`
+              : bytes >= 1024 ** 2
+                ? `${(bytes / 1024 ** 2).toFixed(2)} MiB`
+                : bytes >= 1024
+                  ? `${(bytes / 1024).toFixed(2)} KiB`
+                  : `${bytes} bytes`,
+        };
   return {
-    name, nodeCount: cpu.nodes.length, sampleCount: cpu.samples.length,
-    sampledDurationMs, idleMs, sessionMemory,
+    name,
+    nodeCount: cpu.nodes.length,
+    sampleCount: cpu.samples.length,
+    sampledDurationMs,
+    idleMs,
+    sessionMemory,
     hotspots: [...totals.values()].sort((a, b) => b.selfMs - a.selfMs || b.inclusiveMs - a.inclusiveMs).slice(0, top),
     warnings,
   };
@@ -136,11 +170,17 @@ export function analyzeProfileFile(file: string, options: { top?: number; report
   const data = readFileSync(source);
   const profiles: ReturnType<typeof analyzeCpuProfile>[] = [];
   let activities: z.infer<typeof activityOverviewSchema> = [];
-  const parse = (bytes: Uint8Array) => JSON.parse(Buffer.from(bytes).toString("utf8").replace(/^\uFEFF/, "")) as unknown;
+  const parse = (bytes: Uint8Array) =>
+    JSON.parse(
+      Buffer.from(bytes)
+        .toString("utf8")
+        .replace(/^\uFEFF/, ""),
+    ) as unknown;
   if (extname(source).toLowerCase() === ".zip") {
-    let size = 0, count = 0;
+    let size = 0,
+      count = 0;
     const files = unzipSync(data, {
-      filter: entry => {
+      filter: (entry) => {
         if (!/\.alcpuprofile$/i.test(entry.name) && !entry.name.endsWith("performance-profiles-overview.json")) return false;
         size += entry.originalSize;
         if (++count > 1001 || entry.originalSize > MAX_FILE || size > MAX_EXPANDED) throw new Error("Profile archive exceeds entry/expanded-size limits.");
@@ -159,22 +199,36 @@ export function analyzeProfileFile(file: string, options: { top?: number; report
     "Profiles may contain sensitive SQL, object names and business data. Keep evidence local.",
     "Sampled self/inclusive durations are not activity wall-clock durations; inclusive frames overlap.",
     "Memory estimates, when present, are session totals; never sum them across activities or treat them as server memory.",
-    ...new Set(profiles.flatMap(p => p.warnings)),
+    ...new Set(profiles.flatMap((p) => p.warnings)),
   ];
-  const memory = profiles.find(p => p.sessionMemory)?.sessionMemory;
+  const memory = profiles.find((p) => p.sessionMemory)?.sessionMemory;
   const summary = [
     `${profiles.length} CPU profile(s), ${profiles.reduce((sum, p) => sum + p.sampleCount, 0)} samples.`,
-    ...(memory ? [`Session memory: ${memory.display}${memory.objects === undefined ? "" : ` / ${memory.objects} objects`}.`] : ["Session memory: not captured."]),
-    ...profiles.map(p => `${p.name}: ${p.sampleCount} samples; ${p.hotspots.slice(0, 3).map(h => `${h.functionName.slice(0, 120)} [${h.kind}] self ${h.selfMs.toFixed(3)} ms / inclusive ${h.inclusiveMs.toFixed(3)} ms`).join("; ")}`),
+    ...(memory
+      ? [`Session memory: ${memory.display}${memory.objects === undefined ? "" : ` / ${memory.objects} objects`}.`]
+      : ["Session memory: not captured."]),
+    ...profiles.map(
+      (p) =>
+        `${p.name}: ${p.sampleCount} samples; ${p.hotspots
+          .slice(0, 3)
+          .map((h) => `${h.functionName.slice(0, 120)} [${h.kind}] self ${h.selfMs.toFixed(3)} ms / inclusive ${h.inclusiveMs.toFixed(3)} ms`)
+          .join("; ")}`,
+    ),
   ].join("\n");
   const reportFile = resolve(options.reportFile ?? `${source}.analysis.json`);
   const sourceStat = statSync(source);
   const reportStat = existsSync(reportFile) ? statSync(reportFile) : undefined;
-  if (reportFile === source || (reportStat && reportStat.dev === sourceStat.dev && reportStat.ino === sourceStat.ino)) throw new Error("Analysis report must not overwrite the source profile.");
+  if (reportFile === source || (reportStat && reportStat.dev === sourceStat.dev && reportStat.ino === sourceStat.ino))
+    throw new Error("Analysis report must not overwrite the source profile.");
   const report = {
-    succeeded: profiles.some(p => p.sampleCount > 0),
-    source, sourceSha256: createHash("sha256").update(data).digest("hex"),
-    profiles, activities, warnings, summary, reportFile,
+    succeeded: profiles.some((p) => p.sampleCount > 0),
+    source,
+    sourceSha256: createHash("sha256").update(data).digest("hex"),
+    profiles,
+    activities,
+    warnings,
+    summary,
+    reportFile,
   };
   writeFileSync(reportFile, JSON.stringify(report, null, 2));
   return report;
@@ -183,7 +237,8 @@ export function analyzeProfileFile(file: string, options: { top?: number; report
 export async function analyzeProfileFileAsync(file: string, options: { top?: number; reportFile?: string; signal?: AbortSignal } = {}) {
   options.signal?.throwIfAborted();
   const worker = new Worker(new URL("./profile-analysis-worker.js", import.meta.url), {
-    workerData: { file, top: options.top, reportFile: options.reportFile }, execArgv: [],
+    workerData: { file, top: options.top, reportFile: options.reportFile },
+    execArgv: [],
     resourceLimits: { maxOldGenerationSizeMb: 512 },
   });
   let abort: (() => void) | undefined;
@@ -196,7 +251,7 @@ export async function analyzeProfileFileAsync(file: string, options: { top?: num
         else reject(new Error(message.error ?? "Profile analysis worker returned no result."));
       });
       worker.once("error", reject);
-      worker.once("exit", code => reject(new Error(`Profile analysis worker exited without a result (exit ${code}).`)));
+      worker.once("exit", (code) => reject(new Error(`Profile analysis worker exited without a result (exit ${code}).`)));
       if (options.signal?.aborted) abort();
     });
   } finally {

@@ -4,9 +4,9 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveAltool } from "./altool.js";
 import { resolveAnalyzers } from "./analyzers.js";
-import { build, type BuildOptions } from "./build.js";
-import { workDir, type EffectiveConfig } from "./config.js";
-import { appFileName, readJsonc, selectProjects, type RepoModel } from "./repo.js";
+import { type BuildOptions, build } from "./build.js";
+import { type EffectiveConfig, workDir } from "./config.js";
+import { appFileName, type RepoModel, readJsonc, selectProjects } from "./repo.js";
 import { downloadSymbols, outputDir, packageCacheDir } from "./symbols.js";
 
 export interface InputSnapshot {
@@ -18,7 +18,7 @@ export interface InputSnapshot {
 
 const SKIP = new Set([".git", ".bc-whale", ".alpackages", ".output", ".alcache", ".snapshots", ".worktrees", "node_modules", "dist", "bin", "obj"]);
 const hash = (content: string | Buffer) => createHash("sha256").update(content).digest("hex");
-const fileHash = (file: string) => existsSync(file) ? hash(readFileSync(file)) : "missing";
+const fileHash = (file: string) => (existsSync(file) ? hash(readFileSync(file)) : "missing");
 
 function sourceHash(folder: string, excluded = new Set<string>()): string {
   const files: [string, string][] = [];
@@ -40,7 +40,11 @@ function sourceHash(folder: string, excluded = new Set<string>()): string {
 export function captureInputs(repo: RepoModel, cfg: EffectiveConfig, toolIdentity: string, resourceFiles: string[] = []): InputSnapshot {
   const cache = packageCacheDir(repo);
   const analyzerFolder = join(workDir(repo), "analyzers");
-  const provisioned = existsSync(analyzerFolder) ? readdirSync(analyzerFolder).sort().map((f) => join(analyzerFolder, f)) : [];
+  const provisioned = existsSync(analyzerFolder)
+    ? readdirSync(analyzerFolder)
+        .sort()
+        .map((f) => join(analyzerFolder, f))
+    : [];
   const configFiles = [...cfg.sources, ...(cfg.ruleset ? [cfg.ruleset] : []), ...(cfg.customAnalyzers ?? []), ...provisioned, ...resourceFiles];
   const included = new Set<string>();
   const includeRules = (path: string) => {
@@ -56,8 +60,18 @@ export function captureInputs(repo: RepoModel, cfg: EffectiveConfig, toolIdentit
   };
   if (cfg.ruleset) includeRules(cfg.ruleset);
   return {
-    shared: hash(JSON.stringify([toolIdentity, cfg, sourceHash(repo.root, new Set(repo.projects.map((p) => p.path))), [...configFiles, ...included].map((p) => [p, fileHash(p)]),
-      readdirSync(cache).filter((f) => f.endsWith(".app")).sort().map((f) => [f, fileHash(join(cache, f))])])),
+    shared: hash(
+      JSON.stringify([
+        toolIdentity,
+        cfg,
+        sourceHash(repo.root, new Set(repo.projects.map((p) => p.path))),
+        [...configFiles, ...included].map((p) => [p, fileHash(p)]),
+        readdirSync(cache)
+          .filter((f) => f.endsWith(".app"))
+          .sort()
+          .map((f) => [f, fileHash(join(cache, f))]),
+      ]),
+    ),
     sources: Object.fromEntries(repo.projects.map((p) => [p.app.id, sourceHash(p.path)])),
     outputs: Object.fromEntries(repo.projects.map((p) => [p.app.id, fileHash(join(outputDir(repo), appFileName(p.app)))])),
   };
@@ -66,7 +80,13 @@ export function captureInputs(repo: RepoModel, cfg: EffectiveConfig, toolIdentit
 export function affectedProjects(repo: RepoModel, before: InputSnapshot | undefined, after: InputSnapshot) {
   if (!before || before.shared !== after.shared) return selectProjects(repo);
   const changed = repo.projects.filter((p) => before.sources[p.app.id] !== after.sources[p.app.id] || before.outputs[p.app.id] !== after.outputs[p.app.id]);
-  return changed.length ? selectProjects(repo, changed.map((p) => p.app.id), { includeDependents: true }) : [];
+  return changed.length
+    ? selectProjects(
+        repo,
+        changed.map((p) => p.app.id),
+        { includeDependents: true },
+      )
+    : [];
 }
 
 export async function check(repo: RepoModel, cfg: EffectiveConfig, o: BuildOptions & { force?: boolean } = {}) {
@@ -80,8 +100,17 @@ export async function check(repo: RepoModel, cfg: EffectiveConfig, o: BuildOptio
     await downloadSymbols(repo, cfg, { log: o.log });
   }
   const implementation = dirname(fileURLToPath(import.meta.url));
-  const options = JSON.stringify([tool, fileHash(tool.path), analyzerResolution.resolved, o.analyzers ?? cfg.analyzers, o.failOn ?? cfg.failOn,
-    readdirSync(implementation).filter((f) => f.endsWith(".js") && !f.endsWith(".test.js")).sort().map((f) => fileHash(join(implementation, f)))]);
+  const options = JSON.stringify([
+    tool,
+    fileHash(tool.path),
+    analyzerResolution.resolved,
+    o.analyzers ?? cfg.analyzers,
+    o.failOn ?? cfg.failOn,
+    readdirSync(implementation)
+      .filter((f) => f.endsWith(".js") && !f.endsWith(".test.js"))
+      .sort()
+      .map((f) => fileHash(join(implementation, f))),
+  ]);
   const before: InputSnapshot | undefined = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : undefined;
   const current = captureInputs(repo, cfg, options);
   const affected = o.force ? selectProjects(repo) : affectedProjects(repo, before, current);
@@ -89,8 +118,11 @@ export async function check(repo: RepoModel, cfg: EffectiveConfig, o: BuildOptio
   const selected = affected.filter((p) => scope.has(p.app.id));
   if (!selected.length) {
     return {
-      succeeded: true, skipped: "Inputs and validated outputs unchanged since successful check; tests were not rerun.",
-      affectedProjects: [], durationMs: Date.now() - started, stateFile,
+      succeeded: true,
+      skipped: "Inputs and validated outputs unchanged since successful check; tests were not rerun.",
+      affectedProjects: [],
+      durationMs: Date.now() - started,
+      stateFile,
       validatedReports: Object.fromEntries([...scope].map((id) => [repo.projects.find((p) => p.app.id === id)!.app.name, before?.reports?.[id]])),
     };
   }
@@ -102,31 +134,53 @@ export async function check(repo: RepoModel, cfg: EffectiveConfig, o: BuildOptio
     const validated = new Set(result.projects.map((p) => repo.projects.find((x) => x.app.name === p.name)!.app.id));
     const unchanged = before?.shared === after.shared ? before : undefined;
     const temporary = `${stateFile}.${process.pid}.tmp`;
-    writeFileSync(temporary, JSON.stringify({
-      shared: after.shared,
-      sources: { ...unchanged?.sources, ...Object.fromEntries([...validated].map((id) => [id, after.sources[id]])) },
-      outputs: { ...unchanged?.outputs, ...Object.fromEntries([...validated].map((id) => [id, after.outputs[id]])) },
-      reports: { ...unchanged?.reports, ...Object.fromEntries([...validated].map((id) => [id, { runId: result.runId, reportFile: result.reportFile }])) },
-    }, null, 2));
+    writeFileSync(
+      temporary,
+      JSON.stringify(
+        {
+          shared: after.shared,
+          sources: { ...unchanged?.sources, ...Object.fromEntries([...validated].map((id) => [id, after.sources[id]])) },
+          outputs: { ...unchanged?.outputs, ...Object.fromEntries([...validated].map((id) => [id, after.outputs[id]])) },
+          reports: { ...unchanged?.reports, ...Object.fromEntries([...validated].map((id) => [id, { runId: result.runId, reportFile: result.reportFile }])) },
+        },
+        null,
+        2,
+      ),
+    );
     renameSync(temporary, stateFile);
   }
   return {
-    succeeded: result.succeeded && stable, affectedProjects: selected.map((p) => p.app.name),
-    durationMs: Date.now() - started, stateFile, build: result,
+    succeeded: result.succeeded && stable,
+    affectedProjects: selected.map((p) => p.app.name),
+    durationMs: Date.now() - started,
+    stateFile,
+    build: result,
     message: stable ? undefined : "Inputs changed during compilation; rerun check before relying on this build.",
   };
 }
 
 /** One check at a time; edits during compilation queue a single debounced rerun. */
-export async function watchChecks(root: string, run: () => Promise<unknown>, o: { debounceMs?: number; signal: AbortSignal; onResult: (result: unknown) => void }) {
+export async function watchChecks(
+  root: string,
+  run: () => Promise<unknown>,
+  o: { debounceMs?: number; signal: AbortSignal; onResult: (result: unknown) => void },
+) {
   const debounce = o.debounceMs ?? 300;
   if (!Number.isInteger(debounce) || debounce < 1) throw new Error("debounceMs must be positive");
   if (o.signal.aborted) return;
-  let pending = true, running = false, stopped = false;
+  let pending = true,
+    running = false,
+    stopped = false;
   let timer: NodeJS.Timeout | undefined;
   await new Promise<void>((resolve, reject) => {
     const watcher = watch(root, { recursive: true }, (_event, filename) => {
-      if (filename?.toString().split(/[\\/]/).some((p) => SKIP.has(p) || p.endsWith(".app"))) return;
+      if (
+        filename
+          ?.toString()
+          .split(/[\\/]/)
+          .some((p) => SKIP.has(p) || p.endsWith(".app"))
+      )
+        return;
       pending = true;
       schedule();
     });
@@ -139,20 +193,31 @@ export async function watchChecks(root: string, run: () => Promise<unknown>, o: 
     o.signal.addEventListener("abort", stop, { once: true });
     const schedule = () => {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => { void execute(); }, debounce);
+      timer = setTimeout(() => {
+        void execute();
+      }, debounce);
     };
     const execute = async () => {
       if (running || stopped || o.signal.aborted) return;
-      running = true; pending = false;
-      try { o.onResult(await run()); }
-      catch (e) { o.onResult({ succeeded: false, error: e instanceof Error ? e.message : String(e) }); }
-      finally {
+      running = true;
+      pending = false;
+      try {
+        o.onResult(await run());
+      } catch (e) {
+        o.onResult({ succeeded: false, error: e instanceof Error ? e.message : String(e) });
+      } finally {
         running = false;
-        if (stopped || o.signal.aborted) { o.signal.removeEventListener("abort", stop); resolve(); }
-        else if (pending) schedule();
+        if (stopped || o.signal.aborted) {
+          o.signal.removeEventListener("abort", stop);
+          resolve();
+        } else if (pending) schedule();
       }
     };
-    watcher.on("error", (e) => { stop(); o.signal.removeEventListener("abort", stop); reject(e); });
+    watcher.on("error", (e) => {
+      stop();
+      o.signal.removeEventListener("abort", stop);
+      reject(e);
+    });
     void execute();
   });
 }

@@ -1,7 +1,7 @@
 import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { applyEdits, modify, parse, type ParseError } from "jsonc-parser";
+import { applyEdits, modify, type ParseError, parse } from "jsonc-parser";
 import type { McpDefinition, Tool } from "./catalog.js";
 
 export type HostId = "copilot" | "vscode" | "repo";
@@ -41,23 +41,20 @@ export const rootKey = (host: HostId) => (host === "copilot" ? "mcpServers" : "s
 
 export function substitute(tool: Tool, inputs: Record<string, string>): McpDefinition {
   if (!tool.mcp) throw new Error(`${tool.id} has no MCP definition`);
-  const replace = (value: string) => value.replace(/\{\{([A-Z0-9_]+)\}\}/g, (_, name: string) => {
-    const supplied = inputs[name];
-    if (supplied === undefined || supplied === "") throw new Error(`Missing input ${name} for ${tool.id}`);
-    return supplied;
-  });
+  const replace = (value: string) =>
+    value.replace(/\{\{([A-Z0-9_]+)\}\}/g, (_, name: string) => {
+      const supplied = inputs[name];
+      if (supplied === undefined || supplied === "") throw new Error(`Missing input ${name} for ${tool.id}`);
+      return supplied;
+    });
   const { type, command, args, url } = tool.mcp;
-  return type === "http"
-    ? { type, url: replace(url!) }
-    : { type, command: replace(command!), args: (args ?? []).map(replace) };
+  return type === "http" ? { type, url: replace(url!) } : { type, command: replace(command!), args: (args ?? []).map(replace) };
 }
 
 export function renderEntry(host: HostId, tool: Tool, inputs: Record<string, string>): Record<string, unknown> {
   const mcp = substitute(tool, inputs);
   if (host === "copilot") {
-    return mcp.type === "http"
-      ? { type: "http", url: mcp.url, tools: ["*"] }
-      : { type: "local", command: mcp.command, args: mcp.args, tools: ["*"] };
+    return mcp.type === "http" ? { type: "http", url: mcp.url, tools: ["*"] } : { type: "local", command: mcp.command, args: mcp.args, tools: ["*"] };
   }
   return mcp.type === "http" ? { type: "http", url: mcp.url } : { type: "stdio", command: mcp.command, args: mcp.args };
 }
@@ -77,7 +74,10 @@ export function readEntries(file: string, host: HostId): Record<string, Record<s
   return (data?.[rootKey(host)] ?? {}) as Record<string, Record<string, unknown>>;
 }
 
-const normalizeCommand = (command: unknown) => basename(String(command ?? "")).toLowerCase().replace(/\.(cmd|exe|ps1|bat)$/, "");
+const normalizeCommand = (command: unknown) =>
+  basename(String(command ?? ""))
+    .toLowerCase()
+    .replace(/\.(cmd|exe|ps1|bat)$/, "");
 
 /** Whether a host entry runs the same server as the catalog definition; `{{INPUT}}` placeholders match any value. */
 export function matches(definition: McpDefinition, entry: Record<string, unknown>): boolean {
@@ -86,18 +86,23 @@ export function matches(definition: McpDefinition, entry: Record<string, unknown
   if (url !== undefined || normalizeCommand(entry.command) !== normalizeCommand(definition.command)) return false;
   const actual = Array.isArray(entry.args) ? entry.args.map(String) : [];
   const expected = definition.args ?? [];
-  return actual.length === expected.length && expected.every((value, index) => {
-    const pattern = new RegExp(`^${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\{\\\{[A-Z0-9_]+\\\}\\\}/g, ".+")}$`);
-    return pattern.test(actual[index]);
-  });
+  return (
+    actual.length === expected.length &&
+    expected.every((value, index) => {
+      const pattern = new RegExp(`^${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\{\\\{[A-Z0-9_]+\\\}\\\}/g, ".+")}$`);
+      return pattern.test(actual[index]);
+    })
+  );
 }
 
 export function findEquivalent(entries: Record<string, Record<string, unknown>>, definition: McpDefinition): string | undefined {
   return Object.keys(entries).find((name) => matches(definition, entries[name]));
 }
 
-const canonical = (value: unknown): string => JSON.stringify(value, (_, item) =>
-  item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
+const canonical = (value: unknown): string =>
+  JSON.stringify(value, (_, item) =>
+    item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item,
+  );
 
 export function sameEntry(a: unknown, b: unknown) {
   return canonical(a) === canonical(b);
@@ -132,7 +137,13 @@ function backup(file: string, now: Date) {
  * Adds a named entry, or updates only whale-owned fields of an existing one; never touches other entries
  * or user fields. Backs up an existing file before its first change.
  */
-export function mergeEntry(file: string, host: HostId, name: string, entry: Record<string, unknown>, options: MergeOptions = {}): "created" | "updated" | "unchanged" {
+export function mergeEntry(
+  file: string,
+  host: HostId,
+  name: string,
+  entry: Record<string, unknown>,
+  options: MergeOptions = {},
+): "created" | "updated" | "unchanged" {
   const existed = existsSync(file);
   const current = readEntries(file, host)[name];
   if (current && sameEntry(owned(current), owned(entry))) return "unchanged";

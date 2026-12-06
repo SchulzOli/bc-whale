@@ -9,8 +9,15 @@ async function ps(script: string, input: string, signal?: AbortSignal): Promise<
   if (process.platform !== "win32") throw new Error("DPAPI secret storage is only available on Windows.");
   // When called from PowerShell 7, the inherited PSModulePath breaks module autoloading in Windows PowerShell 5.1.
   const sysRoot = process.env.SystemRoot ?? "C:\\Windows";
-  const env = { PSModulePath: `${sysRoot}\\system32\\WindowsPowerShell\\v1.0\\Modules;${process.env.ProgramFiles ?? "C:\\Program Files"}\\WindowsPowerShell\\Modules` };
-  const r = await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], { input, stream: false, env, signal });
+  const env = {
+    PSModulePath: `${sysRoot}\\system32\\WindowsPowerShell\\v1.0\\Modules;${process.env.ProgramFiles ?? "C:\\Program Files"}\\WindowsPowerShell\\Modules`,
+  };
+  const r = await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], {
+    input,
+    stream: false,
+    env,
+    signal,
+  });
   if (r.terminationError) throw new Error(r.terminationError);
   signal?.throwIfAborted();
   if (r.exitCode !== 0) throw new Error(`PowerShell failed: ${r.stderr.trim()}`);
@@ -35,7 +42,10 @@ export function unprotectSecret(blob: string, signal?: AbortSignal): Promise<str
  */
 export function encryptWithKey(plain: string, key: Buffer): Promise<string> {
   const input = JSON.stringify({ p: plain, k: [...key] });
-  return ps("$i=[Console]::In.ReadToEnd() | ConvertFrom-Json; ConvertTo-SecureString $i.p -AsPlainText -Force | ConvertFrom-SecureString -Key ([byte[]]$i.k)", input);
+  return ps(
+    "$i=[Console]::In.ReadToEnd() | ConvertFrom-Json; ConvertTo-SecureString $i.p -AsPlainText -Force | ConvertFrom-SecureString -Key ([byte[]]$i.k)",
+    input,
+  );
 }
 
 export function generatePassword(length = 20): string {

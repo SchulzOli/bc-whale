@@ -3,15 +3,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { parseArtifactSpec } from "./docker.js";
-import { extractTrailingJson, mergeEnv } from "./exec.js";
 import { compareVersions } from "./altool.js";
+import { registerMcp } from "./api.js";
+import { loadConfig } from "./config.js";
 import { summarizeTestJson } from "./deploy.js";
+import { parseArtifactSpec } from "./docker.js";
+import { exec, extractTrailingJson, mergeEnv } from "./exec.js";
 import { loadRepo, selectProjects } from "./repo.js";
 import { bumpVersion, updateVersions } from "./workspace.js";
-import { loadConfig } from "./config.js";
-import { exec } from "./exec.js";
-import { registerMcp } from "./api.js";
 
 const ids = {
   base: "11111111-1111-1111-1111-111111111111",
@@ -51,17 +50,34 @@ describe("repo model", () => {
   it("discovers projects, test apps and topological levels", () => {
     const repo = loadRepo(join(root, "Ext"));
     assert.equal(repo.projects.length, 3);
-    assert.deepEqual(repo.levels.map((l) => l.map((p) => p.app.name)), [["Base"], ["Ext"], ["Ext Test"]]);
+    assert.deepEqual(
+      repo.levels.map((l) => l.map((p) => p.app.name)),
+      [["Base"], ["Ext"], ["Ext Test"]],
+    );
     assert.equal(repo.projects.find((p) => p.app.name === "Ext Test")?.isTest, true);
     assert.equal(repo.projects.find((p) => p.app.name === "Ext")?.isTest, false);
   });
 
   it("selects with dependencies, dependents and wildcards", () => {
     const repo = loadRepo(root);
-    assert.deepEqual(selectProjects(repo, ["Ext"], { includeDependencies: true }).map((p) => p.app.name), ["Base", "Ext"]);
-    assert.deepEqual(selectProjects(repo, ["Base"], { includeDependents: true, testsOnly: true }).map((p) => p.app.name), ["Ext Test"]);
-    assert.deepEqual(selectProjects(repo, ["ext*"]).map((p) => p.app.name).sort(), ["Ext", "Ext Test"]);
-    assert.deepEqual(selectProjects(repo, [ids.base.toUpperCase()]).map((p) => p.app.name), ["Base"]);
+    assert.deepEqual(
+      selectProjects(repo, ["Ext"], { includeDependencies: true }).map((p) => p.app.name),
+      ["Base", "Ext"],
+    );
+    assert.deepEqual(
+      selectProjects(repo, ["Base"], { includeDependents: true, testsOnly: true }).map((p) => p.app.name),
+      ["Ext Test"],
+    );
+    assert.deepEqual(
+      selectProjects(repo, ["ext*"])
+        .map((p) => p.app.name)
+        .sort(),
+      ["Ext", "Ext Test"],
+    );
+    assert.deepEqual(
+      selectProjects(repo, [ids.base.toUpperCase()]).map((p) => p.app.name),
+      ["Base"],
+    );
     assert.throws(() => selectProjects(repo, ["nope"]));
   });
 
@@ -106,7 +122,10 @@ describe("repo model", () => {
     assert.deepEqual(affectedProjects(repo, before, before), []);
     writeFileSync(join(root, "Ext", "a.al"), "codeunit 50100 B {}\n");
     const changed = captureInputs(repo, cfg, "tool-v1");
-    assert.deepEqual(affectedProjects(repo, before, changed).map((p: { app: { name: string } }) => p.app.name), ["Ext", "Ext Test"]);
+    assert.deepEqual(
+      affectedProjects(repo, before, changed).map((p: { app: { name: string } }) => p.app.name),
+      ["Ext", "Ext Test"],
+    );
     rmSync(join(root, "Ext", "a.al"));
     assert.equal(affectedProjects(repo, changed, captureInputs(repo, cfg, "tool-v1")).length, 2);
     assert.equal(affectedProjects(repo, before, captureInputs(repo, cfg, "tool-v2")).length, 3);
@@ -188,7 +207,13 @@ describe("helpers", () => {
         });
 
         const config = JSON.parse(readFileSync(path, "utf8"));
-        assert.deepEqual(result.written[0].servers, ["bc_whale", `almcp-${basename(root)}`, "businesscentral", "azure-devops-contoso", "microsoft-graph-enterprise"]);
+        assert.deepEqual(result.written[0].servers, [
+          "bc_whale",
+          `almcp-${basename(root)}`,
+          "businesscentral",
+          "azure-devops-contoso",
+          "microsoft-graph-enterprise",
+        ]);
         assert.equal(config.servers.existing.url, "https://example.test/mcp");
         assert.equal(config.servers.businesscentral.type, "http");
         assert.equal(config.servers.businesscentral.url, "https://mcp.businesscentral.dynamics.com");
@@ -208,7 +233,12 @@ describe("helpers", () => {
   it("builds official troubleshooting proxy args without confusing API and developer ports", async () => {
     const modulePath = "./troubleshoot.js";
     const { proxyArguments } = await import(modulePath);
-    const connection = { args: ["--server", "http://localhost", "--serverinstance", "BC", "--environmenttype", "OnPrem", "--port", "7049"], env: {}, launch: {}, summary: "test" };
+    const connection = {
+      args: ["--server", "http://localhost", "--serverinstance", "BC", "--environmenttype", "OnPrem", "--port", "7049"],
+      env: {},
+      launch: {},
+      summary: "test",
+    };
     const profile = proxyArguments("profile", connection, "C:\\profiles", 7047);
     assert.equal(profile[0], "launchprofilingmcpproxy");
     assert.equal(profile[profile.indexOf("--port") + 1], "7047");
@@ -231,22 +261,32 @@ describe("helpers", () => {
     const { fixStart } = await import("./api.js");
     const root = mkdtempSync(join(tmpdir(), "bc-whale-fix-selection-"));
     try {
-      mkdirSync(join(root, ".git")); app("App", root, "A", ids.base);
+      mkdirSync(join(root, ".git"));
+      app("App", root, "A", ids.base);
       writeFileSync(join(root, "bc-whale.json"), JSON.stringify({ customAnalyzers: ["Missing.dll"] }));
-      await assert.rejects(fixStart({ repo: root, issue: "Runtime regression", projects: ["A"], target: "probe" }), /No test apps in the selected bugfix scope/);
-    } finally { rmSync(root, { recursive: true, force: true }); }
+      await assert.rejects(
+        fixStart({ repo: root, issue: "Runtime regression", projects: ["A"], target: "probe" }),
+        /No test apps in the selected bugfix scope/,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
   it("resolves analyzer placeholders and provisions an explicitly selected local suite", async () => {
     const modulePath = "./analyzers.js";
     const { resolveAnalyzers, provisionAnalyzers } = await import(modulePath);
     const root = mkdtempSync(join(tmpdir(), "bc-whale-analyzers-"));
     try {
-      mkdirSync(join(root, ".git")); app("App", root, "A", ids.base);
-      const bin = join(root, "compiler"); mkdirSync(bin);
-      const source = join(root, "suite"); mkdirSync(source);
+      mkdirSync(join(root, ".git"));
+      app("App", root, "A", ids.base);
+      const bin = join(root, "compiler");
+      mkdirSync(bin);
+      const source = join(root, "suite");
+      mkdirSync(source);
       writeFileSync(join(source, "ALCops.LinterCop.dll"), "fixture DLL");
       writeFileSync(join(source, "ALCops.Common.dll"), "companion");
-      const repo = loadRepo(root), cfg = { ...loadConfig(repo), customAnalyzers: [join(root, "App", "${analyzerFolder}ALCops.LinterCop.dll")] };
+      const repo = loadRepo(root),
+        cfg = { ...loadConfig(repo), customAnalyzers: [join(root, "App", "${analyzerFolder}ALCops.LinterCop.dll")] };
       assert.equal(resolveAnalyzers(repo, cfg, bin).succeeded, false);
       const prepared = provisionAnalyzers(repo, source);
       assert.equal(prepared.files.length, 2);
@@ -260,34 +300,37 @@ describe("helpers", () => {
       const before = captureInputs(repo, cfg, "tool");
       writeFileSync(join(prepared.destination, "ALCops.Common.dll"), "changed companion");
       assert.notEqual(captureInputs(repo, cfg, "tool").shared, before.shared);
-    } finally { rmSync(root, { recursive: true, force: true }); }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
   it("finds VS Code ALCops analyzers beside and under the AL extension bin for platform-specific altool", async () => {
     const { resolveAnalyzers } = await import("./analyzers.js");
     const root = mkdtempSync(join(tmpdir(), "bc-whale-alcops-extension-"));
     try {
-      mkdirSync(join(root, ".git")); app("App", root, "A", ids.base);
+      mkdirSync(join(root, ".git"));
+      app("App", root, "A", ids.base);
       const bin = join(root, "al-extension", "bin");
       const compiler = join(bin, "win32");
       const analyzers = join(bin, "Analyzers");
-      mkdirSync(compiler, { recursive: true }); mkdirSync(analyzers);
+      mkdirSync(compiler, { recursive: true });
+      mkdirSync(analyzers);
       writeFileSync(join(bin, "ALCops.ApplicationCop.dll"), "application");
       writeFileSync(join(analyzers, "ALCops.LinterCop.dll"), "linter");
       const repo = loadRepo(root);
       const cfg = {
         ...loadConfig(repo),
-        customAnalyzers: [
-          join(root, ".alcops", "ALCops.ApplicationCop.dll"),
-          join(root, "App", "${analyzerFolder}ALCops.LinterCop.dll"),
-        ],
+        customAnalyzers: [join(root, ".alcops", "ALCops.ApplicationCop.dll"), join(root, "App", "${analyzerFolder}ALCops.LinterCop.dll")],
       };
       const result = resolveAnalyzers(repo, cfg, compiler);
       assert.equal(result.succeeded, true);
-      assert.deepEqual(result.resolved.map((item) => item.path), [
-        join(bin, "ALCops.ApplicationCop.dll"),
-        join(analyzers, "ALCops.LinterCop.dll"),
-      ]);
-    } finally { rmSync(root, { recursive: true, force: true }); }
+      assert.deepEqual(
+        result.resolved.map((item) => item.path),
+        [join(bin, "ALCops.ApplicationCop.dll"), join(analyzers, "ALCops.LinterCop.dll")],
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
   it("extracts trailing JSON after log output", () => {
     const text = 'Downloading...\n{ "x": 1 }\nmore log\n{\n  "succeeded": true,\n  "data": { "n": [1, 2] }\n}\n';
@@ -317,7 +360,14 @@ describe("helpers", () => {
   it("summarizes test results of unknown shape", () => {
     const s = summarizeTestJson({
       codeunits: [
-        { codeunitId: 50100, testResults: [{ method: "A", result: "Success" }, { method: "B", result: "Failure", message: "boom", callStack: "x" }, { method: "C", result: "Skipped" }] },
+        {
+          codeunitId: 50100,
+          testResults: [
+            { method: "A", result: "Success" },
+            { method: "B", result: "Failure", message: "boom", callStack: "x" },
+            { method: "C", result: "Skipped" },
+          ],
+        },
       ],
     });
     assert.equal(s.passed, 1);
@@ -330,7 +380,10 @@ describe("helpers", () => {
   it("overrides env variables case-insensitively", () => {
     process.env.BC_WHALE_CASE_TEST = "a";
     const env = mergeEnv({ bc_whale_case_test: "b" });
-    assert.deepEqual(Object.keys(env).filter((k) => k.toLowerCase() === "bc_whale_case_test"), ["bc_whale_case_test"]);
+    assert.deepEqual(
+      Object.keys(env).filter((k) => k.toLowerCase() === "bc_whale_case_test"),
+      ["bc_whale_case_test"],
+    );
     delete process.env.BC_WHALE_CASE_TEST;
   });
 
@@ -362,7 +415,9 @@ describe("helpers", () => {
       assert.equal(existsSync(started), true, "the child must actually have started");
       const pid = Number(readFileSync(started, "utf8"));
       assert.throws(() => process.kill(pid, 0), "the compiler child must be stopped before timeout returns");
-    } finally { rmSync(root, { recursive: true, force: true }); }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("parses compiler info and file URIs without inventing warning severity", async () => {
@@ -375,10 +430,20 @@ describe("helpers", () => {
     try {
       writeFileSync(join(root, "a.al"), "codeunit 50100 A {}\n");
       const { pathToFileURL } = await import("node:url");
-      const d = parse({ issues: [{
-        ruleId: "AL0603", shortMessage: "conversion", properties: { severity: "Info", helpLink: "https://learn.microsoft.com/example" },
-        locations: [{ analysisTarget: [{ uri: pathToFileURL(join(root, "a.al")).href, region: { startLine: 1, startColumn: 3 } }] }],
-      }] }, root, "A");
+      const d = parse(
+        {
+          issues: [
+            {
+              ruleId: "AL0603",
+              shortMessage: "conversion",
+              properties: { severity: "Info", helpLink: "https://learn.microsoft.com/example" },
+              locations: [{ analysisTarget: [{ uri: pathToFileURL(join(root, "a.al")).href, region: { startLine: 1, startColumn: 3 } }] }],
+            },
+          ],
+        },
+        root,
+        "A",
+      );
       assert.equal(d[0].severity, "Info");
       assert.equal(d[0].file, "a.al");
       assert.ok(d[0].source);
@@ -421,9 +486,17 @@ describe("helpers", () => {
       const repo = loadRepo(root);
       const dir = join(root, ".bc-whale", "logs", "run1");
       mkdirSync(dir, { recursive: true });
-      const diagnostics = parseDiagnostics({ issues: Array.from({ length: 205 }, (_, i) => ({
-        ruleId: `AL${i}`, shortMessage: `message${i}`, properties: { severity: i % 2 ? "Info" : "Warning" },
-      })) }, root, "A");
+      const diagnostics = parseDiagnostics(
+        {
+          issues: Array.from({ length: 205 }, (_, i) => ({
+            ruleId: `AL${i}`,
+            shortMessage: `message${i}`,
+            properties: { severity: i % 2 ? "Info" : "Warning" },
+          })),
+        },
+        root,
+        "A",
+      );
       const reportFile = join(dir, "diagnostics.json");
       writeFileSync(reportFile, JSON.stringify({ runId: "run1", complete: true, diagnostics }));
       writeFileSync(join(root, ".bc-whale", "latest-build.json"), JSON.stringify({ reportFile }));
@@ -438,7 +511,9 @@ describe("helpers", () => {
       assert.throws(() => readDiagnostics(repo, { limit: 0 }), /limit/);
       rmSync(join(root, ".bc-whale", "latest-build.json"));
       assert.equal(readDiagnostics(repo, { runId: "run1", limit: 1 }).diagnostics.length, 1);
-    } finally { rmSync(root, { recursive: true, force: true }); }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("does not assign a similarly prefixed app's diagnostics to its dependency", async () => {
@@ -456,21 +531,38 @@ describe("helpers", () => {
     const root = mkdtempSync(join(tmpdir(), "bc-whale-watch-"));
     const controller = new AbortController();
     mkdirSync(join(root, ".bc-whale"));
-    let calls = 0, active = 0, peak = 0;
+    let calls = 0,
+      active = 0,
+      peak = 0;
     try {
-      const watching = watchChecks(root, async () => {
-        calls++; active++; peak = Math.max(peak, active);
-        writeFileSync(join(root, ".bc-whale", "generated.json"), String(calls));
-        if (calls === 1) writeFileSync(join(root, "a.al"), "changed during check");
-        await new Promise((resolve) => setTimeout(resolve, 60));
-        active--;
-        return { succeeded: true };
-      }, { debounceMs: 20, signal: controller.signal, onResult: () => { if (calls === 2) controller.abort(); } });
+      const watching = watchChecks(
+        root,
+        async () => {
+          calls++;
+          active++;
+          peak = Math.max(peak, active);
+          writeFileSync(join(root, ".bc-whale", "generated.json"), String(calls));
+          if (calls === 1) writeFileSync(join(root, "a.al"), "changed during check");
+          await new Promise((resolve) => setTimeout(resolve, 60));
+          active--;
+          return { succeeded: true };
+        },
+        {
+          debounceMs: 20,
+          signal: controller.signal,
+          onResult: () => {
+            if (calls === 2) controller.abort();
+          },
+        },
+      );
       const timeout = setTimeout(() => controller.abort(), 1500);
       await watching;
       clearTimeout(timeout);
       assert.equal(calls, 2);
       assert.equal(peak, 1);
-    } finally { controller.abort(); rmSync(root, { recursive: true, force: true }); }
+    } finally {
+      controller.abort();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

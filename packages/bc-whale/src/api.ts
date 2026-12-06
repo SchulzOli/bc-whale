@@ -1,27 +1,47 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveAltool, runAltool, compareVersions } from "./altool.js";
-import { build, readDiagnostics, type Diagnostic, type BuildOptions, writeWorkspace } from "./build.js";
-import { captureInputs, check as checkInputs } from "./loop.js";
+import { compareVersions, resolveAltool, runAltool } from "./altool.js";
+import { provisionAnalyzers, resolveAnalyzers } from "./analyzers.js";
+import { type BuildOptions, build, type Diagnostic, readDiagnostics, writeWorkspace } from "./build.js";
+import { cloud } from "./cloud.js";
+import {
+  type EffectiveConfig,
+  editJsonFile,
+  forgetContainerTarget,
+  loadConfig,
+  resolveTargetName,
+  saveTarget,
+  type Target,
+  USER_CONFIG,
+  workDir,
+} from "./config.js";
+import { type PublishOptions, publish, runTests, type TestOptions } from "./deploy.js";
+import * as dockerOps from "./docker.js";
+import { exec, type Logger, mergeEnv, silentLogger } from "./exec.js";
 import { verifyFixEvidence } from "./fix.js";
-import { type EXPORT_FORMATS, ensureGraph, graphFailure, type GraphQueryOptions, type GraphSelection, parseQueryOutput, queryArgs, selectionArgs } from "./graph.js";
-import { proxyArguments, type ProxyKind } from "./troubleshoot.js";
+import {
+  type EXPORT_FORMATS,
+  ensureGraph,
+  type GraphQueryOptions,
+  type GraphSelection,
+  graphFailure,
+  parseQueryOutput,
+  queryArgs,
+  selectionArgs,
+} from "./graph.js";
+import { captureInputs, check as checkInputs } from "./loop.js";
 import { analyzeProfileFileAsync } from "./profile-analysis.js";
 import { collectProfile, createProfileBudget, readCapture, scheduleProfile } from "./profiling.js";
-import { provisionAnalyzers, resolveAnalyzers } from "./analyzers.js";
-import { cloud } from "./cloud.js";
-import { editJsonFile, forgetContainerTarget, loadConfig, resolveTargetName, saveTarget, type EffectiveConfig, type Target, USER_CONFIG, workDir } from "./config.js";
-import { publish, type PublishOptions, runTests, type TestOptions } from "./deploy.js";
-import * as dockerOps from "./docker.js";
-import { exec, mergeEnv, type Logger, silentLogger } from "./exec.js";
-import { loadRepo, selectProjects, type RepoModel } from "./repo.js";
+import { loadRepo, type RepoModel, selectProjects } from "./repo.js";
 import { downloadSymbols, outputDir, packageCacheDir } from "./symbols.js";
 import { resolveConnection } from "./targets.js";
-import { updateVersions, type VersionOptions, writeLaunchConfigs } from "./workspace.js";
 import { createTestBudget } from "./test-control.js";
+import { type ProxyKind, proxyArguments } from "./troubleshoot.js";
+import { updateVersions, type VersionOptions, writeLaunchConfigs } from "./workspace.js";
+
 export { validateLifecycle } from "./lifecycle.js";
 
 export interface Ctx {
@@ -87,12 +107,24 @@ export async function info(ctx: Ctx) {
 
 export async function doctor() {
   const checks: { check: string; ok: boolean; optional?: boolean; detail: string; fix?: string }[] = [];
-  const add = (check: string, ok: boolean, detail: string, fix?: string, optional = false) => checks.push({ check, ok, ...(optional ? { optional } : {}), detail, ...(ok ? {} : { fix }) });
+  const add = (check: string, ok: boolean, detail: string, fix?: string, optional = false) =>
+    checks.push({ check, ok, ...(optional ? { optional } : {}), detail, ...(ok ? {} : { fix }) });
   try {
     const t = await resolveAltool();
     const ok = compareVersions(t.version, "17.0") >= 0;
-    add("altool", ok, `${t.version} (${t.source}) ${t.path}`, "Update the AL Language extension (workspace compile, runtests, listtests need a current altool).");
-    if (compareVersions(t.version, "30.0") < 0) add("altool features", false, `altool ${t.version} lacks runtests/listtests/downloadsymbols`, "Install AL extension >= 30 or 'dotnet tool update -g microsoft.dynamics.businesscentral.development.tools --prerelease'.");
+    add(
+      "altool",
+      ok,
+      `${t.version} (${t.source}) ${t.path}`,
+      "Update the AL Language extension (workspace compile, runtests, listtests need a current altool).",
+    );
+    if (compareVersions(t.version, "30.0") < 0)
+      add(
+        "altool features",
+        false,
+        `altool ${t.version} lacks runtests/listtests/downloadsymbols`,
+        "Install AL extension >= 30 or 'dotnet tool update -g microsoft.dynamics.businesscentral.development.tools --prerelease'.",
+      );
   } catch (e: any) {
     add("altool", false, e.message, "Install the AL Language extension for VS Code.");
   }
@@ -100,13 +132,33 @@ export async function doctor() {
   if (globalAl?.exitCode === 0) {
     const v = globalAl.stdout.trim().split("+")[0];
     const current = (await resolveAltool().catch(() => undefined))?.version ?? v;
-    add("dotnet tool 'al'", compareVersions(v, current) >= 0, `${v}`, "Outdated global tool - update with 'dotnet tool update -g microsoft.dynamics.businesscentral.development.tools --prerelease' (bc-whale uses the newest altool anyway).", true);
+    add(
+      "dotnet tool 'al'",
+      compareVersions(v, current) >= 0,
+      `${v}`,
+      "Outdated global tool - update with 'dotnet tool update -g microsoft.dynamics.businesscentral.development.tools --prerelease' (bc-whale uses the newest altool anyway).",
+      true,
+    );
   }
   add("node", parseInt(process.versions.node, 10) >= 20, process.versions.node, "Install Node.js 20+.");
   const dockerV = await exec("docker", ["version", "--format", "{{.Server.Os}} {{.Server.Version}}"], { stream: false }).catch(() => undefined);
-  add("docker", dockerV?.exitCode === 0 && dockerV.stdout.includes("windows"), dockerV?.exitCode === 0 ? dockerV.stdout.trim() : "not available", "Install Docker (Windows containers) for local BC containers - or use cloud sandboxes.", true);
-  const az = await exec(process.platform === "win32" ? "az.cmd" : "az", ["account", "show", "--query", "user.name", "-o", "tsv"], { stream: false }).catch(() => undefined);
-  add("azure cli", az?.exitCode === 0, az?.exitCode === 0 ? `signed in as ${az.stdout.trim()}` : "not signed in", "Run 'az login' to manage BC online environments.", true);
+  add(
+    "docker",
+    dockerV?.exitCode === 0 && dockerV.stdout.includes("windows"),
+    dockerV?.exitCode === 0 ? dockerV.stdout.trim() : "not available",
+    "Install Docker (Windows containers) for local BC containers - or use cloud sandboxes.",
+    true,
+  );
+  const az = await exec(process.platform === "win32" ? "az.cmd" : "az", ["account", "show", "--query", "user.name", "-o", "tsv"], { stream: false }).catch(
+    () => undefined,
+  );
+  add(
+    "azure cli",
+    az?.exitCode === 0,
+    az?.exitCode === 0 ? `signed in as ${az.stdout.trim()}` : "not signed in",
+    "Run 'az login' to manage BC online environments.",
+    true,
+  );
   const git = await exec("git", ["--version"], { stream: false }).catch(() => undefined);
   add("git", git?.exitCode === 0, git?.stdout.trim() ?? "missing");
   add("user config", true, existsSync(USER_CONFIG) ? USER_CONFIG : `${USER_CONFIG} (not created yet)`);
@@ -163,27 +215,47 @@ export async function fixStart(ctx: Ctx & { issue: string; projects: string[]; t
   if (!ctx.issue.trim() || !ctx.projects.length) throw new Error("A concrete issue and explicit projects are required.");
   const { repo, cfg } = open(ctx);
   const selected = selectProjects(repo, ctx.projects, { includeDependents: true });
-  if (ctx.target && !selected.some((p) => p.isTest)) throw new Error("No test apps in the selected bugfix scope. Add a regression test app before selecting a runtime target.");
+  if (ctx.target && !selected.some((p) => p.isTest))
+    throw new Error("No test apps in the selected bugfix scope. Add a regression test app before selecting a runtime target.");
   const inputs = await captureFixInputs(repo, cfg);
   const b = await compile({ ...ctx, projects: selected.map((p) => p.app.id), failOn: "warning", maxDiagnostics: 50 });
   if (!b.complete || b.timedOut) throw new Error(`Baseline incomplete: ${b.reportFile}. Resolve infrastructure failures before recording a bug.`);
-  if (!b.succeeded && !b.projects.some((p) => p.errors > 0 || p.warnings > 0)) throw new Error(`Compiler process failed without actionable diagnostics: ${b.reportFile}. This is not a reproduced code defect.`);
+  if (!b.succeeded && !b.projects.some((p) => p.errors > 0 || p.warnings > 0))
+    throw new Error(`Compiler process failed without actionable diagnostics: ${b.reportFile}. This is not a reproduced code defect.`);
   let t: Awaited<ReturnType<typeof test>> | undefined;
   if (b.succeeded && ctx.target) {
     const p = await deploy({ ...ctx, projects: selected.map((p) => p.app.id) });
     if (!p.succeeded) throw new Error("Baseline deployment failed; inspect the target before retrying.");
     t = await test({ ...ctx, projects: selected.filter((p) => p.isTest).map((p) => p.app.id) });
-    if (!t.projects.some((p) => (p.failed ?? 0) > 0)) throw new Error("No failing test was reproduced; empty/discovery/infrastructure failures are not a bug baseline.");
+    if (!t.projects.some((p) => (p.failed ?? 0) > 0))
+      throw new Error("No failing test was reproduced; empty/discovery/infrastructure failures are not a bug baseline.");
   }
   const baseline = { succeeded: b.succeeded && (t?.succeeded ?? true), reportFile: b.reportFile, test: t };
   if (baseline.succeeded) throw new Error("No failing diagnostics or tests reproduced. Add a regression test or select the correct scenario.");
   const reproduced = await captureFixInputs(repo, cfg);
-  if (inputs.shared !== reproduced.shared || JSON.stringify(inputs.sources) !== JSON.stringify(reproduced.sources)) throw new Error("Inputs changed during reproduction; rerun fix start after symbol downloads or source edits have finished.");
+  if (inputs.shared !== reproduced.shared || JSON.stringify(inputs.sources) !== JSON.stringify(reproduced.sources))
+    throw new Error("Inputs changed during reproduction; rerun fix start after symbol downloads or source edits have finished.");
   const id = randomUUID();
-  const session: FixSession = { id, issue: ctx.issue, projects: selected.map((p) => p.app.id), target: ctx.target, codeunits: ctx.codeunits, methods: ctx.methods, baseline, inputs };
+  const session: FixSession = {
+    id,
+    issue: ctx.issue,
+    projects: selected.map((p) => p.app.id),
+    target: ctx.target,
+    codeunits: ctx.codeunits,
+    methods: ctx.methods,
+    baseline,
+    inputs,
+  };
   const file = join(workDir(repo, "fixes"), `${id}.json`);
   writeFileSync(file, JSON.stringify(session, null, 2));
-  return { succeeded: true, id, file, baseline, diagnostics: b.diagnostics, next: "Use source evidence and AL MCP symbol relations to implement the smallest correction, then call bc_whale_fix_verify with this id. Never suppress rules merely to pass." };
+  return {
+    succeeded: true,
+    id,
+    file,
+    baseline,
+    diagnostics: b.diagnostics,
+    next: "Use source evidence and AL MCP symbol relations to implement the smallest correction, then call bc_whale_fix_verify with this id. Never suppress rules merely to pass.",
+  };
 }
 
 export async function fixVerify(ctx: Ctx & { id: string }) {
@@ -193,7 +265,8 @@ export async function fixVerify(ctx: Ctx & { id: string }) {
   const session: FixSession = JSON.parse(readFileSync(file, "utf8"));
   const before = await captureFixInputs(repo, cfg);
   const changed = session.projects.filter((id) => session.inputs.sources[id] !== before.sources[id]);
-  if (session.inputs.shared !== before.shared) throw new Error("Shared configuration/resources changed; reproduce a new baseline to prevent bypassing analyzers/rules.");
+  if (session.inputs.shared !== before.shared)
+    throw new Error("Shared configuration/resources changed; reproduce a new baseline to prevent bypassing analyzers/rules.");
   const b = await compile({ ...ctx, projects: session.projects, failOn: "warning", maxDiagnostics: 50 });
   let t: Awaited<ReturnType<typeof test>> | undefined;
   if (b.succeeded && session.target) {
@@ -206,7 +279,17 @@ export async function fixVerify(ctx: Ctx & { id: string }) {
   const after = await captureFixInputs(repo, cfg);
   const stable = before.shared === after.shared && JSON.stringify(before.sources) === JSON.stringify(after.sources);
   const gate = verifyFixEvidence(session.baseline, { succeeded: b.succeeded && (t?.succeeded ?? true) && stable }, changed.length > 0);
-  const result = { ...gate, id: session.id, issue: session.issue, changedProjects: changed, build: b, test: t, baseline: session.baseline, verifiedAt: new Date().toISOString(), scope: session.target ? "compile-publish-test" : "diagnostics-only; runtime behavior not verified" };
+  const result = {
+    ...gate,
+    id: session.id,
+    issue: session.issue,
+    changedProjects: changed,
+    build: b,
+    test: t,
+    baseline: session.baseline,
+    verifiedAt: new Date().toISOString(),
+    scope: session.target ? "compile-publish-test" : "diagnostics-only; runtime behavior not verified",
+  };
   const reportFile = join(workDir(repo, "fixes"), `${ctx.id}.verification.json`);
   writeFileSync(reportFile, JSON.stringify(result, null, 2));
   return { ...result, reportFile };
@@ -214,7 +297,8 @@ export async function fixVerify(ctx: Ctx & { id: string }) {
 
 export async function troubleshootingProxy(ctx: Ctx & { target: string; kind: ProxyKind; apiPort?: number; allowProduction?: boolean }) {
   const { repo, connection, target } = await connectionFor(ctx, ctx.target);
-  if (target.type === "cloud" && target.environmentType === "Production" && !ctx.allowProduction) throw new Error("Production troubleshooting requires explicit allowProduction.");
+  if (target.type === "cloud" && target.environmentType === "Production" && !ctx.allowProduction)
+    throw new Error("Production troubleshooting requires explicit allowProduction.");
   const tool = await resolveAltool();
   const command = ctx.kind === "profile" ? "launchprofilingmcpproxy" : "launchsnapshotmcpproxy";
   const help = await runAltool([command, "--help"], { stream: false });
@@ -228,35 +312,64 @@ async function profileTarget(ctx: Ctx & { target: string; apiPort?: number; allo
   if (!ctx.target?.trim()) throw new Error("Profiling requires an explicit target.");
   const { repo, cfg, log } = open(ctx);
   const { target } = resolveTargetName(cfg, ctx.target);
-  if (target.type === "cloud" && target.environmentType === "Production" && !ctx.allowProduction) throw new Error("Production profiling requires explicit allowProduction on schedule and collect.");
-  const identity = target.type === "cloud"
-    ? { type: target.type, environmentName: target.environmentName, environmentType: target.environmentType ?? "Sandbox", tenant: target.tenant }
-    : target.type === "docker" ? { type: target.type, container: target.container }
-      : { type: target.type, server: target.server, serverInstance: target.serverInstance ?? "BC", tenant: target.tenant, authentication: target.authentication ?? "UserPassword" };
-  const targetFingerprint = createHash("sha256").update(JSON.stringify({ identity, apiPort: ctx.apiPort })).digest("hex");
+  if (target.type === "cloud" && target.environmentType === "Production" && !ctx.allowProduction)
+    throw new Error("Production profiling requires explicit allowProduction on schedule and collect.");
+  const identity =
+    target.type === "cloud"
+      ? { type: target.type, environmentName: target.environmentName, environmentType: target.environmentType ?? "Sandbox", tenant: target.tenant }
+      : target.type === "docker"
+        ? { type: target.type, container: target.container }
+        : {
+            type: target.type,
+            server: target.server,
+            serverInstance: target.serverInstance ?? "BC",
+            tenant: target.tenant,
+            authentication: target.authentication ?? "UserPassword",
+          };
+  const targetFingerprint = createHash("sha256")
+    .update(JSON.stringify({ identity, apiPort: ctx.apiPort }))
+    .digest("hex");
   const connection = await resolveConnection(target, ctx.signal);
   const tool = await resolveAltool(ctx.signal);
   ctx.signal?.throwIfAborted();
   return {
-    root: workDir(repo, "profiles", "captures"), target: ctx.target, targetFingerprint, log,
+    root: workDir(repo, "profiles", "captures"),
+    target: ctx.target,
+    targetFingerprint,
+    log,
     proxy: {
-      command: tool.path, args: proxyArguments("profile", connection, workDir(repo, "profiles"), ctx.apiPort),
+      command: tool.path,
+      args: proxyArguments("profile", connection, workDir(repo, "profiles"), ctx.apiPort),
       cwd: repo.root,
       env: Object.fromEntries(Object.entries(mergeEnv(connection.env)).filter((entry): entry is [string, string] => entry[1] !== undefined)),
     },
   };
 }
 
-export async function profileSchedule(ctx: Ctx & {
-  target: string; sessionId: number; authorizedSession: boolean; allowProduction?: boolean; apiPort?: number;
-  durationSeconds?: number; samplingIntervalMs?: number; profileCreationThresholdMs?: number; description?: string;
-  timeoutMs?: number; signal?: AbortSignal;
-}) {
+export async function profileSchedule(
+  ctx: Ctx & {
+    target: string;
+    sessionId: number;
+    authorizedSession: boolean;
+    allowProduction?: boolean;
+    apiPort?: number;
+    durationSeconds?: number;
+    samplingIntervalMs?: number;
+    profileCreationThresholdMs?: number;
+    description?: string;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  },
+) {
   if (!ctx.authorizedSession) throw new Error("Profiling requires explicit authorization for the selected session.");
   const b = createProfileBudget(ctx.timeoutMs ?? 60_000, ctx.signal);
-  try { return await scheduleProfile({ ...ctx, ...await profileTarget({ ...ctx, signal: b.signal }), signal: b.signal }); }
-  catch (error) { return profilePreparationFailure(error, b.signal); }
-  finally { b.dispose(); }
+  try {
+    return await scheduleProfile({ ...ctx, ...(await profileTarget({ ...ctx, signal: b.signal })), signal: b.signal });
+  } catch (error) {
+    return profilePreparationFailure(error, b.signal);
+  } finally {
+    b.dispose();
+  }
 }
 
 export async function profileCollect(ctx: Ctx & { id: string; allowProduction?: boolean; timeoutMs?: number; signal?: AbortSignal }) {
@@ -264,20 +377,36 @@ export async function profileCollect(ctx: Ctx & { id: string; allowProduction?: 
   try {
     const { repo } = open(ctx);
     const state = readCapture(workDir(repo, "profiles", "captures"), ctx.id);
-    return await collectProfile({ ...ctx, ...await profileTarget({ ...ctx, target: state.target, apiPort: state.apiPort, signal: b.signal }), signal: b.signal });
-  } catch (error) { return { ...profilePreparationFailure(error, b.signal), id: ctx.id }; }
-  finally { b.dispose(); }
+    return await collectProfile({
+      ...ctx,
+      ...(await profileTarget({ ...ctx, target: state.target, apiPort: state.apiPort, signal: b.signal })),
+      signal: b.signal,
+    });
+  } catch (error) {
+    return { ...profilePreparationFailure(error, b.signal), id: ctx.id };
+  } finally {
+    b.dispose();
+  }
 }
 
 function profilePreparationFailure(error: unknown, signal: AbortSignal) {
   const timedOut = signal.aborted && signal.reason instanceof Error && signal.reason.name === "TimeoutError";
-  return { succeeded: false as const, timedOut, cancelled: signal.aborted && !timedOut, error: error instanceof Error ? error.message : String(error), phase: "preparation" };
+  return {
+    succeeded: false as const,
+    timedOut,
+    cancelled: signal.aborted && !timedOut,
+    error: error instanceof Error ? error.message : String(error),
+    phase: "preparation",
+  };
 }
 
 export async function profileAnalyze(ctx: { file: string; top?: number; reportFile?: string; timeoutMs?: number; signal?: AbortSignal }) {
   const b = createProfileBudget(ctx.timeoutMs ?? 60_000, ctx.signal);
-  try { return await analyzeProfileFileAsync(ctx.file, { ...ctx, signal: b.signal }); }
-  finally { b.dispose(); }
+  try {
+    return await analyzeProfileFileAsync(ctx.file, { ...ctx, signal: b.signal });
+  } finally {
+    b.dispose();
+  }
 }
 
 export async function registerTroubleshooting(ctx: Ctx & { target: string; hosts?: McpHost[]; apiPort?: number; allowProduction?: boolean }) {
@@ -294,12 +423,21 @@ export async function registerTroubleshooting(ctx: Ctx & { target: string; hosts
       const args = [CLI_JS, "debug", "proxy", "--kind", kind, "--target", ctx.target, "--repo", root];
       if (ctx.apiPort !== undefined) args.push("--api-port", String(ctx.apiPort));
       if (ctx.allowProduction) args.push("--allow-production");
-      editJsonFile(file, [key, name], host === "copilot" ? { type: "local", command: process.execPath, args, tools: ["*"] } : { type: "stdio", command: process.execPath, args });
+      editJsonFile(
+        file,
+        [key, name],
+        host === "copilot" ? { type: "local", command: process.execPath, args, tools: ["*"] } : { type: "stdio", command: process.execPath, args },
+      );
       servers.push(name);
     }
     written.push({ file, servers });
   }
-  return { succeeded: true, written, note: "Restart these MCP servers. Capture requires BC 2026 wave 2+ server capabilities/permissions and an explicitly selected session; registration does not start capture.", sources: ["https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/developer/devenv-al-tool"] };
+  return {
+    succeeded: true,
+    written,
+    note: "Restart these MCP servers. Capture requires BC 2026 wave 2+ server capabilities/permissions and an explicitly selected session; registration does not start capture.",
+    sources: ["https://learn.microsoft.com/en-us/dynamics365/business-central/dev-itpro/developer/devenv-al-tool"],
+  };
 }
 
 export async function deploy(ctx: Ctx & PublishOptions & { target?: string; withDeps?: boolean }) {
@@ -320,20 +458,34 @@ export async function test(ctx: Ctx & TestOptions & { target?: string }) {
   budget.remaining();
   log("Test preflight: fresh compile of selected test apps and dependencies; no publish.");
   const compiled = await build(repo, cfg, {
-    projects: selected.map((p) => p.app.id), includeDependencies: true, failOn: "error",
-    autoSymbols: false, timeoutMs: budget.remaining(), signal, log,
+    projects: selected.map((p) => p.app.id),
+    includeDependencies: true,
+    failOn: "error",
+    autoSymbols: false,
+    timeoutMs: budget.remaining(),
+    signal,
+    log,
   });
   if (!compiled.succeeded || budget.cancelled() || budget.timedOut()) {
     return {
-      succeeded: false, phase: "build", build: compiled, projects: [],
-      timedOut: compiled.timedOut || budget.timedOut(), cancelled: budget.cancelled(),
-      message: "Test preflight failed, cancelled or timed out. No tests or publish were started. Resolve diagnostics first; download missing symbols separately.",
+      succeeded: false,
+      phase: "build",
+      build: compiled,
+      projects: [],
+      timedOut: compiled.timedOut || budget.timedOut(),
+      cancelled: budget.cancelled(),
+      message:
+        "Test preflight failed, cancelled or timed out. No tests or publish were started. Resolve diagnostics first; download missing symbols separately.",
     };
   }
   budget.remaining();
   const { connection } = await connectionFor(ctx, ctx.target);
   const result = await runTests(repo, connection, { ...ctx, log, signal, deadlineAt: budget.deadline });
-  return { ...result, build: compiled, deploymentNote: "Fresh compilation does not publish. Tests execute the installed server version; use cycle build,publish,test for source corrections." };
+  return {
+    ...result,
+    build: compiled,
+    deploymentNote: "Fresh compilation does not publish. Tests execute the installed server version; use cycle build,publish,test for source corrections.",
+  };
 }
 
 /** Install missing external dependencies (and the test toolkit) on the target. */
@@ -354,7 +506,9 @@ export async function deps(ctx: Ctx & { target?: string; projects?: string[]; te
       ...r,
       succeeded: r.failed.length === 0,
       notInArtifact: nonMicrosoft.length ? nonMicrosoft : undefined,
-      hint: nonMicrosoft.length ? "Non-Microsoft dependencies are not part of the BC artifact. Provide runtime .app files in .bc-whale/deps (published automatically by 'bc-whale publish --with-deps') or publish them manually." : undefined,
+      hint: nonMicrosoft.length
+        ? "Non-Microsoft dependencies are not part of the BC artifact. Provide runtime .app files in .bc-whale/deps (published automatically by 'bc-whale publish --with-deps') or publish them manually."
+        : undefined,
     };
   }
   if (target.type === "cloud") {
@@ -370,9 +524,19 @@ export async function deps(ctx: Ctx & { target?: string; projects?: string[]; te
         results.push({ app: `${d.publisher} ${d.name}`, scheduled: false, error: e.message });
       }
     }
-    return { succeeded: results.every((r) => r.scheduled), target: name, results, note: `Installs are scheduled, not confirmed complete. ${wantToolkit ? "Test libraries must be available in the online sandbox; BC online cannot install them from artifacts." : ""}` };
+    return {
+      succeeded: results.every((r) => r.scheduled),
+      target: name,
+      results,
+      note: `Installs are scheduled, not confirmed complete. ${wantToolkit ? "Test libraries must be available in the online sandbox; BC online cannot install them from artifacts." : ""}`,
+    };
   }
-  return { succeeded: external.size === 0, target: name, external: [...external.values()], note: "On-prem targets: install these dependencies with your server tooling." };
+  return {
+    succeeded: external.size === 0,
+    target: name,
+    external: [...external.values()],
+    note: "On-prem targets: install these dependencies with your server tooling.",
+  };
 }
 
 /** Publish runtime .app files placed in .bc-whale/deps (non-Microsoft dependencies) before publishing the repo apps. */
@@ -382,8 +546,18 @@ export async function publishDepsFolder(ctx: Ctx & { target?: string; timeoutMs?
   const files = readdirSync(folder).filter((f) => f.toLowerCase().endsWith(".app"));
   const results = [];
   for (const f of files) {
-    const r = await runAltool<any>(["publishapp", join(folder, f), ...connection.args, "--schemaupdatemode", "Synchronize"], { log, env: connection.env, timeoutMs: ctx.timeoutMs ?? 600_000 });
-    results.push({ file: f, succeeded: r.exitCode === 0 && r.json?.succeeded !== false, exitCode: r.exitCode, timedOut: r.timedOut, message: r.json?.message ?? (r.exitCode === 0 ? undefined : r.output) });
+    const r = await runAltool<any>(["publishapp", join(folder, f), ...connection.args, "--schemaupdatemode", "Synchronize"], {
+      log,
+      env: connection.env,
+      timeoutMs: ctx.timeoutMs ?? 600_000,
+    });
+    results.push({
+      file: f,
+      succeeded: r.exitCode === 0 && r.json?.succeeded !== false,
+      exitCode: r.exitCode,
+      timedOut: r.timedOut,
+      message: r.json?.message ?? (r.exitCode === 0 ? undefined : r.output),
+    });
     if (r.exitCode !== 0 || r.json?.succeeded === false) break;
   }
   return { succeeded: results.every((r) => r.succeeded), folder, results };
@@ -494,9 +668,7 @@ export async function graphQuery(ctx: GraphCtx & GraphQueryOptions) {
   const failure = graphFailure(r.output, r.exitCode);
   if (failure) throw new Error(`Graph query failed: ${failure}`);
   const result = parseQueryOutput(r.stdout || r.output);
-  const note = ctx.paths && result.count === 0
-    ? "--paths is a capped sample; rerun without paths to confirm that the target is unreachable."
-    : undefined;
+  const note = ctx.paths && result.count === 0 ? "--paths is a capped sample; rerun without paths to confirm that the target is unreachable." : undefined;
   return { graph, ...result, ...(note ? { note } : {}) };
 }
 
@@ -505,7 +677,11 @@ export async function graphExport(ctx: GraphCtx & GraphSelection & { format?: (t
   const graph = await ensureGraph(repo, projects, { force: ctx.force, log, timeoutMs: ctx.timeoutMs, signal: ctx.signal });
   const format = ctx.format ?? "dgml";
   const out = resolve(ctx.out ?? join(workDir(repo, "graph"), `export.${format}`));
-  const r = await runAltool(["graph", "export", "--graph", graph.file, "--format", format, ...selectionArgs(ctx), "--out", out], { log, timeoutMs: ctx.timeoutMs ?? 600_000, signal: ctx.signal });
+  const r = await runAltool(["graph", "export", "--graph", graph.file, "--format", format, ...selectionArgs(ctx), "--out", out], {
+    log,
+    timeoutMs: ctx.timeoutMs ?? 600_000,
+    signal: ctx.signal,
+  });
   const failure = graphFailure(r.output, r.exitCode) ?? (existsSync(out) ? undefined : "altool did not write the export");
   if (failure) throw new Error(`Graph export failed: ${failure}`);
   return { graph, format, file: out };
@@ -573,14 +749,16 @@ function mcpFileFor(host: McpHost, repoRoot: string) {
  * Register the bc-whale MCP server (and optionally the official AL MCP server for a repo, started through
  * bc-whale so it always uses the newest altool and the shared .bc-whale package cache).
  */
-export function registerMcp(ctx: Ctx & {
-  hosts?: McpHost[];
-  almcp?: boolean;
-  name?: string;
-  businessCentral?: { tenantId?: string; environmentName?: string; company?: string; configurationName?: string };
-  azureDevOpsOrganization?: string;
-  graphEnterprise?: boolean;
-}) {
+export function registerMcp(
+  ctx: Ctx & {
+    hosts?: McpHost[];
+    almcp?: boolean;
+    name?: string;
+    businessCentral?: { tenantId?: string; environmentName?: string; company?: string; configurationName?: string };
+    azureDevOpsOrganization?: string;
+    graphEnterprise?: boolean;
+  },
+) {
   const hosts = ctx.hosts ?? ["copilot"];
   const root = ctx.repo ? loadRepo(ctx.repo).root : undefined;
   const written: { host: McpHost; file: string; servers: string[] }[] = [];
@@ -592,8 +770,7 @@ export function registerMcp(ctx: Ctx & {
     const { file, key } = mcpFileFor(host, root ?? "");
     const servers: string[] = [];
     const node = process.execPath;
-    const entry = (args: string[]) =>
-      host === "copilot" ? { type: "local", command: node, args, tools: ["*"] } : { type: "stdio", command: node, args };
+    const entry = (args: string[]) => (host === "copilot" ? { type: "local", command: node, args, tools: ["*"] } : { type: "stdio", command: node, args });
     editJsonFile(file, [key, "bc_whale"], entry([MCP_JS]));
     servers.push("bc_whale");
     if (ctx.almcp && root) {
@@ -645,6 +822,18 @@ export function almcpArgs(repoPath: string): { args: string[]; cwd: string } {
   const caches = [out, cache, ...repo.projects.map((p) => join(p.path, ".alpackages")).filter(existsSync)];
   return {
     cwd: repo.root,
-    args: ["launchmcpserver", ...repo.projects.map((p) => resolve(p.path)), "--transport", "stdio", "--packagecachepath", caches.join(";"), "--outfolder", workDir(repo, "almcp"), "--disableTelemetry", "--logfile", join(workDir(repo, "logs"), "almcp.log")],
+    args: [
+      "launchmcpserver",
+      ...repo.projects.map((p) => resolve(p.path)),
+      "--transport",
+      "stdio",
+      "--packagecachepath",
+      caches.join(";"),
+      "--outfolder",
+      workDir(repo, "almcp"),
+      "--disableTelemetry",
+      "--logfile",
+      join(workDir(repo, "logs"), "almcp.log"),
+    ],
   };
 }

@@ -16,15 +16,45 @@ test("graph failures are detected even when altool exits 0", () => {
 test("query arguments require a selector, map options and reject option-like selectors", () => {
   assert.throws(() => queryArgs("g.jsonl", {}), /from' or 'to'/);
   assert.deepEqual(
-    queryArgs("g.jsonl", { to: "obj:Codeunit/Post#Run", direction: "callers", edgeKinds: ["Direct", "Event"], depth: 0, paths: true, maxPaths: 5, exclude: "ns:*Test*" }),
-    ["graph", "query", "--graph", "g.jsonl", "--to", "obj:Codeunit/Post#Run", "--direction", "callers", "--edge-kinds", "Direct,Event", "--depth", "0", "--exclude", "ns:*Test*", "--paths", "--max-paths", "5"],
+    queryArgs("g.jsonl", {
+      to: "obj:Codeunit/Post#Run",
+      direction: "callers",
+      edgeKinds: ["Direct", "Event"],
+      depth: 0,
+      paths: true,
+      maxPaths: 5,
+      exclude: "ns:*Test*",
+    }),
+    [
+      "graph",
+      "query",
+      "--graph",
+      "g.jsonl",
+      "--to",
+      "obj:Codeunit/Post#Run",
+      "--direction",
+      "callers",
+      "--edge-kinds",
+      "Direct,Event",
+      "--depth",
+      "0",
+      "--exclude",
+      "ns:*Test*",
+      "--paths",
+      "--max-paths",
+      "5",
+    ],
   );
   assert.throws(() => selectionArgs({ from: "--out=x" }), /Invalid from selector/);
   assert.throws(() => selectionArgs({ from: "a", depth: -1 }), /depth/);
 });
 
 test("query output is parsed into nodes or paths", () => {
-  assert.deepEqual(parseQueryOutput("Loading graph...\n2 node(s):\n  Table.FindSet\n  Table.Modify\n"), { kind: "nodes", count: 2, items: ["Table.FindSet", "Table.Modify"] });
+  assert.deepEqual(parseQueryOutput("Loading graph...\n2 node(s):\n  Table.FindSet\n  Table.Modify\n"), {
+    kind: "nodes",
+    count: 2,
+    items: ["Table.FindSet", "Table.Modify"],
+  });
   assert.deepEqual(parseQueryOutput("0 path(s):\n"), { kind: "paths", count: 0, items: [] });
   assert.throws(() => parseQueryOutput("something else"), /Unexpected/);
 });

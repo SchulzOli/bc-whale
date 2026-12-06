@@ -1,7 +1,7 @@
-import { build } from "esbuild";
-import { copyFileSync, existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const packages = [
@@ -45,11 +45,14 @@ async function bundle({ name, entryPoints, catalog }) {
   const notices = [...directories.keys()].sort().map((dependency) => {
     const directory = directories.get(dependency);
     const manifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
-    const files = readdirSync(directory).filter((file) => /^(licen[cs]e|notice)(\.(md|txt))?$/i.test(file)).sort();
+    const files = readdirSync(directory)
+      .filter((file) => /^(licen[cs]e|notice)(\.(md|txt))?$/i.test(file))
+      .sort();
     if (!files.length && !existsSync(join(directory, "LICENSE"))) {
       throw new Error(`Missing distribution license/notice for bundled dependency ${dependency}`);
     }
-    return [`# ${dependency}@${manifest.version} (${manifest.license ?? "see license"})`,
+    return [
+      `# ${dependency}@${manifest.version} (${manifest.license ?? "see license"})`,
       ...files.map((file) => readFileSync(join(directory, file), "utf8").replace(/\r\n/g, "\n")),
     ].join("\n\n");
   });

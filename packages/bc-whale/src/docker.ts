@@ -1,5 +1,5 @@
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { release } from "node:os";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -43,7 +43,9 @@ export async function inspectContainer(name: string, signal?: AbortSignal): Prom
     env[e.slice(0, i).toLowerCase()] = e.slice(i + 1);
   }
   const nets = raw.NetworkSettings?.Networks ?? {};
-  const ip = Object.values<any>(nets).map((n) => n.IPAddress).find((x) => x) as string | undefined;
+  const ip = Object.values<any>(nets)
+    .map((n) => n.IPAddress)
+    .find((x) => x) as string | undefined;
   const labels = raw.Config?.Labels ?? {};
   return {
     name: String(raw.Name).replace(/^\//, ""),
@@ -68,7 +70,7 @@ export async function listContainers(): Promise<ContainerInfo[]> {
   for (const label of ["nav", "bc-whale=1"]) {
     for (const n of (await docker(["ps", "-a", "--filter", `label=${label}`, "--format", "{{.Names}}"])).split(/\r?\n/)) if (n) names.add(n);
   }
-  return Promise.all([...names].map(name => inspectContainer(name)));
+  return Promise.all([...names].map((name) => inspectContainer(name)));
 }
 
 // ---------- artifacts ----------
@@ -82,7 +84,10 @@ export interface ArtifactSpec {
 /** Accepts "sandbox/29/de", "onprem/latest/w1", AL-Go style "/(asterisk)/latest", "29.0.54011.55816/de" or a full URL. */
 export function parseArtifactSpec(spec: string, defaultCountry = "w1"): ArtifactSpec | { url: string } {
   if (/^https?:\/\//i.test(spec)) return { url: spec };
-  const parts = spec.replace(/^\/+/, "").split("/").map((p) => p.trim());
+  const parts = spec
+    .replace(/^\/+/, "")
+    .split("/")
+    .map((p) => p.trim());
   let type: "sandbox" | "onprem" = "sandbox";
   if (parts[0] === "sandbox" || parts[0] === "onprem") type = parts.shift() as "sandbox" | "onprem";
   else if (parts[0] === "" || parts[0] === "*") parts.shift();
@@ -102,7 +107,11 @@ export async function resolveArtifactUrl(spec: string, defaultCountry = "w1"): P
   let match: string | undefined;
   if (parsed.version === "latest") match = versions.sort(cmp).at(-1);
   else if (/^\d+(\.\d+){3}$/.test(parsed.version)) match = versions.find((v) => v === parsed.version);
-  else match = versions.filter((v) => v === parsed.version || v.startsWith(`${parsed.version}.`)).sort(cmp).at(-1);
+  else
+    match = versions
+      .filter((v) => v === parsed.version || v.startsWith(`${parsed.version}.`))
+      .sort(cmp)
+      .at(-1);
   if (!match) throw new Error(`No ${parsed.type} artifact '${parsed.version}' for country '${parsed.country}'.`);
   return { url: `${ARTIFACTS_CDN}/${parsed.type}/${match}/${parsed.country}`, version: match, country: parsed.country, type: parsed.type };
 }
@@ -240,7 +249,8 @@ export function defaultImage(): { image: string; isolation: "process" | "hyperv"
 
 export async function createContainer(o: CreateContainerOptions) {
   const log = o.log ?? silentLogger;
-  if (!/^[a-z][a-z0-9-]{1,14}$/i.test(o.name)) throw new Error("Container name must be 2-15 chars, letters/digits/hyphen, starting with a letter (NetBIOS limit).");
+  if (!/^[a-z][a-z0-9-]{1,14}$/i.test(o.name))
+    throw new Error("Container name must be 2-15 chars, letters/digits/hyphen, starting with a letter (NetBIOS limit).");
   const art = await resolveArtifactUrl(o.artifact, o.country ?? "w1");
   log(`Artifact: ${art.url}`);
   const existing = await exec("docker", ["inspect", o.name], { stream: false });
@@ -273,25 +283,44 @@ export async function createContainer(o: CreateContainerOptions) {
   }
 
   const args = [
-    "run", "-d",
-    "--name", o.name,
-    "--hostname", o.name,
-    "--isolation", isolation,
-    "--memory", o.memory ?? "8G",
-    "--restart", "unless-stopped",
-    "--label", "bc-whale=1",
-    "-v", `${myDir}:c:\\run\\my`,
-    "-e", "accept_eula=Y",
-    "-e", "accept_outdated=Y",
-    "-e", `artifactUrl=${art.url}`,
-    "-e", `auth=${auth}`,
-    "-e", `username=${username}`,
-    "-e", `securePassword=${securePassword}`,
-    "-e", "passwordKeyFile=c:\\run\\my\\aes.key",
-    "-e", "removePasswordKeyFile=Y",
-    "-e", "useSSL=N",
-    "-e", "enableApiServices=Y",
-    "-e", "ExitOnError=N",
+    "run",
+    "-d",
+    "--name",
+    o.name,
+    "--hostname",
+    o.name,
+    "--isolation",
+    isolation,
+    "--memory",
+    o.memory ?? "8G",
+    "--restart",
+    "unless-stopped",
+    "--label",
+    "bc-whale=1",
+    "-v",
+    `${myDir}:c:\\run\\my`,
+    "-e",
+    "accept_eula=Y",
+    "-e",
+    "accept_outdated=Y",
+    "-e",
+    `artifactUrl=${art.url}`,
+    "-e",
+    `auth=${auth}`,
+    "-e",
+    `username=${username}`,
+    "-e",
+    `securePassword=${securePassword}`,
+    "-e",
+    "passwordKeyFile=c:\\run\\my\\aes.key",
+    "-e",
+    "removePasswordKeyFile=Y",
+    "-e",
+    "useSSL=N",
+    "-e",
+    "enableApiServices=Y",
+    "-e",
+    "ExitOnError=N",
   ];
   if (art.type === "sandbox") args.push("-e", "isBcSandbox=Y");
   if (cache) args.push("-v", `${cache}:c:\\dl`);
@@ -355,7 +384,10 @@ export async function invokeInContainer(name: string, script: string, log: Logge
     // prompt.ps1 is the image's own module loader and knows every BC version's admin module layout.
     ". 'c:\\run\\prompt.ps1' -silent *> $null;";
   const encoded = Buffer.from(prelude + script, "utf16le").toString("base64");
-  const r = await exec("docker", ["exec", name, "powershell", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", encoded], { log, stream: true });
+  const r = await exec("docker", ["exec", name, "powershell", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", encoded], {
+    log,
+    stream: true,
+  });
   if (r.exitCode !== 0) throw new Error(`Script in container ${name} failed: ${(r.stderr || r.stdout).trim().split(/\r?\n/).slice(-5).join(" | ")}`);
   return r.stdout;
 }
@@ -426,10 +458,11 @@ export function filterContainerApps<T extends Pick<ContainerApp, "Name" | "AppId
   apps: T[],
   filters: { appId?: string; appName?: string; installed?: boolean },
 ): T[] {
-  return apps.filter((app) =>
-    (filters.appId === undefined || app.AppId.toLowerCase() === filters.appId.toLowerCase()) &&
-    (filters.appName === undefined || app.Name.toLowerCase() === filters.appName.toLowerCase()) &&
-    (filters.installed === undefined || app.IsInstalled === filters.installed),
+  return apps.filter(
+    (app) =>
+      (filters.appId === undefined || app.AppId.toLowerCase() === filters.appId.toLowerCase()) &&
+      (filters.appName === undefined || app.Name.toLowerCase() === filters.appName.toLowerCase()) &&
+      (filters.installed === undefined || app.IsInstalled === filters.installed),
   );
 }
 
@@ -448,6 +481,10 @@ export async function listInstalledApps(name: string, filters: { appId?: string;
 export async function importLicense(name: string, licenseFile: string, log: Logger = silentLogger) {
   const target = `c:\\run\\${licenseFile.split(/[\\/]/).pop()}`;
   await docker(["cp", licenseFile, `${name}:${target}`]);
-  await invokeInContainer(name, `Import-NAVServerLicense -ServerInstance BC -LicenseFile '${target}' -Database NavDatabase; Restart-NAVServerInstance -ServerInstance BC | Out-Null; Write-Host 'License imported'`, log);
+  await invokeInContainer(
+    name,
+    `Import-NAVServerLicense -ServerInstance BC -LicenseFile '${target}' -Database NavDatabase; Restart-NAVServerInstance -ServerInstance BC | Out-Null; Write-Host 'License imported'`,
+    log,
+  );
   return { name, license: licenseFile, imported: true };
 }

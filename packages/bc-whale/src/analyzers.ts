@@ -14,17 +14,20 @@ export function resolveAnalyzers(repo: RepoModel, cfg: EffectiveConfig, compiler
   const missing: string[] = [];
   for (const configured of cfg.customAnalyzers ?? []) {
     const placeholder = /\$\{analyzerFolder\}/i.test(configured);
-    const name = basename(configured.replace(/\$\{analyzerFolder\}[\\/]?/ig, ""));
-    const candidates = [
-      ...(!placeholder ? [configured] : []),
-      join(provisioned, name),
-      ...compilerFolders.map((folder) => join(folder, name)),
-    ];
+    const name = basename(configured.replace(/\$\{analyzerFolder\}[\\/]?/gi, ""));
+    const candidates = [...(!placeholder ? [configured] : []), join(provisioned, name), ...compilerFolders.map((folder) => join(folder, name))];
     const path = candidates.find((p) => existsSync(p));
     if (!path) missing.push(configured);
     else if (!resolved.some((r) => r.path.toLowerCase() === path.toLowerCase())) resolved.push({ configured, path, sha256: sha256(path) });
   }
-  return { succeeded: missing.length === 0, resolved, missing, hint: missing.length ? "For ALCops, use the Arthurvdv.alcops VS Code extension and run 'ALCops: Install', or run analyzers prepare --source <trusted local suite folder>. Other missing analyzers must be installed separately. Configured analyzers may not be skipped." : undefined };
+  return {
+    succeeded: missing.length === 0,
+    resolved,
+    missing,
+    hint: missing.length
+      ? "For ALCops, use the Arthurvdv.alcops VS Code extension and run 'ALCops: Install', or run analyzers prepare --source <trusted local suite folder>. Other missing analyzers must be installed separately. Configured analyzers may not be skipped."
+      : undefined,
+  };
 }
 
 /** Copy only a locally selected suite, keeping companion assemblies beside the analyzers. */
@@ -33,7 +36,8 @@ export function provisionAnalyzers(repo: RepoModel, source: string) {
   if (!names.some((n) => n.endsWith(".dll"))) throw new Error(`No ALCops assemblies in ${source}`);
   const destination = workDir(repo, "analyzers");
   const files = names.map((name) => {
-    const from = join(source, name), to = join(destination, name);
+    const from = join(source, name),
+      to = join(destination, name);
     const hash = sha256(from);
     copyFileSync(from, to);
     if (sha256(to) !== hash) throw new Error(`Analyzer copy hash mismatch: ${name}`);

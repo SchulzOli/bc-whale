@@ -47,11 +47,18 @@ function loggerFor(extra: Extra): Logger {
     const now = Date.now();
     if (now - last < 1000) return;
     last = now;
-    extra.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: ++progress, message: line.slice(0, 200) } }).catch(() => {});
+    extra
+      .sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: ++progress, message: line.slice(0, 200) } })
+      .catch(() => {});
   };
 }
 
-function tool<S extends z.ZodRawShape>(name: string, description: string, shape: S, fn: (args: z.infer<z.ZodObject<S>>, log: Logger, signal: AbortSignal) => Promise<unknown> | unknown) {
+function tool<S extends z.ZodRawShape>(
+  name: string,
+  description: string,
+  shape: S,
+  fn: (args: z.infer<z.ZodObject<S>>, log: Logger, signal: AbortSignal) => Promise<unknown> | unknown,
+) {
   server.registerTool(name, { description, inputSchema: shape }, (async (args: any, extra: Extra) => {
     try {
       const result: any = await fn(args, loggerFor(extra), extra.signal);
@@ -63,7 +70,8 @@ function tool<S extends z.ZodRawShape>(name: string, description: string, shape:
           const { added, resolved, unchanged } = preview.diagnosticChanges;
           preview.diagnosticChanges = { addedCount: added.length, resolvedCount: resolved.length, unchanged, idsOmitted: true };
         }
-        let low = 0, high = diagnostics.length;
+        let low = 0,
+          high = diagnostics.length;
         while (low < high) {
           const count = Math.ceil((low + high) / 2);
           preview.diagnostics = diagnostics.slice(0, count);
@@ -76,7 +84,21 @@ function tool<S extends z.ZodRawShape>(name: string, description: string, shape:
         text = JSON.stringify(preview, null, 2);
       }
       if (typeof result !== "string" && text.length > MAX_TEXT) {
-        return { content: [{ type: "text", text: JSON.stringify({ succeeded: false, error: "Response too large; read reportFile locally. For build diagnostics use bc_whale_diagnostics with a smaller limit.", id: result?.id, runId: result?.runId ?? result?.build?.runId, reportFile: result?.reportFile ?? result?.analysis?.reportFile ?? result?.build?.reportFile ?? result?.baseline?.reportFile }) }], isError: true };
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                succeeded: false,
+                error: "Response too large; read reportFile locally. For build diagnostics use bc_whale_diagnostics with a smaller limit.",
+                id: result?.id,
+                runId: result?.runId ?? result?.build?.runId,
+                reportFile: result?.reportFile ?? result?.analysis?.reportFile ?? result?.build?.reportFile ?? result?.baseline?.reportFile,
+              }),
+            },
+          ],
+          isError: true,
+        };
       }
       return { content: [{ type: "text", text: truncate(text) }], isError: result?.succeeded === false || result?.ok === false };
     } catch (e: any) {
@@ -88,52 +110,137 @@ function tool<S extends z.ZodRawShape>(name: string, description: string, shape:
 // ---------------- repo & life cycle ----------------
 
 tool("bc_whale_doctor", "Check prerequisites: altool version, docker, az login, git, config location.", {}, () => api.doctor());
-tool("bc_whale_validate", "Validate a baseline-to-candidate upgrade on an authorized disposable Docker target. Use company or explicit companies. Optional hash-pinned baselinePackages replace production baseline builds; baseline test fixtures still compile. Warnings fail by default; failOn:error retains warnings. Seeds persistent data and verifies installed versions and preservation. Synchronize only; no cleanup, downgrade or SaaS Admin API. Non-Docker inspection is blocked; captures are separate.", {
-  repo, baselineRepo: z.string().min(1), projects: z.array(z.string().min(1)).min(1),
-  target: z.string().min(1), company: z.string().min(1).optional(),
-  companies: z.array(z.string().min(1)).min(1).optional(),
-  baselinePackages: z.array(z.object({ file: z.string().min(1), sha256: z.string().regex(/^[a-f0-9]{64}$/i) })).min(1).optional(),
-  failOn: z.enum(["error", "warning"]).optional(),
-  seedCodeunits: z.array(z.string().min(1)).min(1), seedMethods: z.array(z.string().min(1)).min(1),
-  verifyCodeunits: z.array(z.string().min(1)).min(1), verifyMethods: z.array(z.string().min(1)).min(1),
-  authorizedDisposableTarget: z.boolean(), timeoutMs,
-}, (a, log) => api.validateLifecycle({ ...a, log }));
-tool("bc_whale_analyzers", "Resolve all configured custom analyzers with hashes; missing analyzers block build/check. Optional source provisions an explicitly trusted local ALCops suite including companion DLLs.", { repo, source: z.string().optional() }, (a) => api.analyzers(a));
-tool("bc_whale_fix_start", "Reproduce a concrete bug with a fresh strict build, optionally publish and run regression tests on an explicitly chosen target. Record immutable baseline and source hashes. Deploys only when target is supplied. Returns id for verification; agent implements correction using AL MCP and sources.", {
-  repo, issue: z.string().min(1), projects: z.array(z.string()).min(1), target,
-  codeunits: z.array(z.string()).optional(), methods: z.array(z.string()).optional(),
-}, (a, log) => api.fixStart({ ...a, log }));
-tool("bc_whale_fix_verify", "Verify source corrections against the recorded baseline with a fresh strict build and, if baseline selected a target, publish/tests. Fails unchanged sources, configuration bypasses and missing execution. Writes evidence report; never edits code itself.", {
-  repo, id: z.string().uuid(),
-}, (a, log) => api.fixVerify({ ...a, log }));
-tool("bc_whale_debug_register", "Register official AL snapshot debugging and CPU profiling MCP proxies for an explicitly chosen target. Resolves credentials at startup, never writes passwords. Capture is a separate operation on selected sessions; production requires explicit approval.", {
-  repo, target: z.string(), hosts: z.array(z.enum(["copilot", "vscode", "repo"])).optional(),
-  apiPort: z.number().int().positive().max(65535).optional(), allowProduction: z.boolean().optional(),
-}, (a) => api.registerTroubleshooting(a));
+tool(
+  "bc_whale_validate",
+  "Validate a baseline-to-candidate upgrade on an authorized disposable Docker target. Use company or explicit companies. Optional hash-pinned baselinePackages replace production baseline builds; baseline test fixtures still compile. Warnings fail by default; failOn:error retains warnings. Seeds persistent data and verifies installed versions and preservation. Synchronize only; no cleanup, downgrade or SaaS Admin API. Non-Docker inspection is blocked; captures are separate.",
+  {
+    repo,
+    baselineRepo: z.string().min(1),
+    projects: z.array(z.string().min(1)).min(1),
+    target: z.string().min(1),
+    company: z.string().min(1).optional(),
+    companies: z.array(z.string().min(1)).min(1).optional(),
+    baselinePackages: z
+      .array(z.object({ file: z.string().min(1), sha256: z.string().regex(/^[a-f0-9]{64}$/i) }))
+      .min(1)
+      .optional(),
+    failOn: z.enum(["error", "warning"]).optional(),
+    seedCodeunits: z.array(z.string().min(1)).min(1),
+    seedMethods: z.array(z.string().min(1)).min(1),
+    verifyCodeunits: z.array(z.string().min(1)).min(1),
+    verifyMethods: z.array(z.string().min(1)).min(1),
+    authorizedDisposableTarget: z.boolean(),
+    timeoutMs,
+  },
+  (a, log) => api.validateLifecycle({ ...a, log }),
+);
+tool(
+  "bc_whale_analyzers",
+  "Resolve all configured custom analyzers with hashes; missing analyzers block build/check. Optional source provisions an explicitly trusted local ALCops suite including companion DLLs.",
+  { repo, source: z.string().optional() },
+  (a) => api.analyzers(a),
+);
+tool(
+  "bc_whale_fix_start",
+  "Reproduce a concrete bug with a fresh strict build, optionally publish and run regression tests on an explicitly chosen target. Record immutable baseline and source hashes. Deploys only when target is supplied. Returns id for verification; agent implements correction using AL MCP and sources.",
+  {
+    repo,
+    issue: z.string().min(1),
+    projects: z.array(z.string()).min(1),
+    target,
+    codeunits: z.array(z.string()).optional(),
+    methods: z.array(z.string()).optional(),
+  },
+  (a, log) => api.fixStart({ ...a, log }),
+);
+tool(
+  "bc_whale_fix_verify",
+  "Verify source corrections against the recorded baseline with a fresh strict build and, if baseline selected a target, publish/tests. Fails unchanged sources, configuration bypasses and missing execution. Writes evidence report; never edits code itself.",
+  {
+    repo,
+    id: z.string().uuid(),
+  },
+  (a, log) => api.fixVerify({ ...a, log }),
+);
+tool(
+  "bc_whale_debug_register",
+  "Register official AL snapshot debugging and CPU profiling MCP proxies for an explicitly chosen target. Resolves credentials at startup, never writes passwords. Capture is a separate operation on selected sessions; production requires explicit approval.",
+  {
+    repo,
+    target: z.string(),
+    hosts: z.array(z.enum(["copilot", "vscode", "repo"])).optional(),
+    apiPort: z.number().int().positive().max(65535).optional(),
+    allowProduction: z.boolean().optional(),
+  },
+  (a) => api.registerTroubleshooting(a),
+);
 
-const profileDeadline = z.number().int().min(1).max(3_600_000).optional().describe("Total proxy-operation deadline, including connection/retries; bounded local cleanup may take up to 6 seconds");
-tool("bc_whale_profile_schedule", "Arm official AL CPU profiling on an explicitly authorized NST session. Requires BC 2026 wave 2+ capabilities. Returns a persistent capture id and the official nextStep: show that nextStep to the user verbatim and reproduce the slow activity during the window before collecting. Does not execute a workload, publish or call the Admin API. Local cancellation may leave the remote schedule armed until its window ends.", {
-  repo, target: z.string().min(1), sessionId: z.number().int().positive(), authorizedSession: z.boolean(),
-  durationSeconds: z.number().int().min(1).max(3600).optional(),
-  samplingIntervalMs: z.union([z.literal(50), z.literal(100), z.literal(150)]).optional(),
-  profileCreationThresholdMs: z.number().int().nonnegative().optional(), description: z.string().max(200).optional(),
-  apiPort: z.number().int().positive().max(65535).optional(), allowProduction: z.boolean().optional(), timeoutMs: profileDeadline,
-}, (a, log, signal) => api.profileSchedule({ ...a, log, signal }));
-tool("bc_whale_profile_collect", "Stop and collect a previously armed capture using its persistent bc-whale id. Call after the activity ran/window ended, or when the user explicitly requests early collection. Retries only delayed empty results from the SAME schedule under one deadline (default 180000ms). Archives and analyzes real CPU evidence locally. Empty results are unverified, never successful. Does not rerun workloads or terminate BC sessions. Production needs explicit permission again.", {
-  repo, id: z.string().uuid(), allowProduction: z.boolean().optional(), timeoutMs: profileDeadline,
-}, (a, log, signal) => api.profileCollect({ ...a, log, signal }));
-tool("bc_whale_profile_analyze", "Analyze a local .zip or .alcpuprofile without BC access. Returns self/inclusive hotspots, idle exclusions, activity SQL/HTTP metrics, session memory when embedded, sparse-sample warnings and a persistent JSON report. CPU sampling is not a benchmark; missing memory stays unavailable. Sensitive evidence remains local.", {
-  file: z.string().min(1), top: z.number().int().min(1).max(50).optional(), reportFile: z.string().min(1).optional(), timeoutMs: profileDeadline,
-}, (a, _log, signal) => api.profileAnalyze({ ...a, signal }));
+const profileDeadline = z
+  .number()
+  .int()
+  .min(1)
+  .max(3_600_000)
+  .optional()
+  .describe("Total proxy-operation deadline, including connection/retries; bounded local cleanup may take up to 6 seconds");
+tool(
+  "bc_whale_profile_schedule",
+  "Arm official AL CPU profiling on an explicitly authorized NST session. Requires BC 2026 wave 2+ capabilities. Returns a persistent capture id and the official nextStep: show that nextStep to the user verbatim and reproduce the slow activity during the window before collecting. Does not execute a workload, publish or call the Admin API. Local cancellation may leave the remote schedule armed until its window ends.",
+  {
+    repo,
+    target: z.string().min(1),
+    sessionId: z.number().int().positive(),
+    authorizedSession: z.boolean(),
+    durationSeconds: z.number().int().min(1).max(3600).optional(),
+    samplingIntervalMs: z.union([z.literal(50), z.literal(100), z.literal(150)]).optional(),
+    profileCreationThresholdMs: z.number().int().nonnegative().optional(),
+    description: z.string().max(200).optional(),
+    apiPort: z.number().int().positive().max(65535).optional(),
+    allowProduction: z.boolean().optional(),
+    timeoutMs: profileDeadline,
+  },
+  (a, log, signal) => api.profileSchedule({ ...a, log, signal }),
+);
+tool(
+  "bc_whale_profile_collect",
+  "Stop and collect a previously armed capture using its persistent bc-whale id. Call after the activity ran/window ended, or when the user explicitly requests early collection. Retries only delayed empty results from the SAME schedule under one deadline (default 180000ms). Archives and analyzes real CPU evidence locally. Empty results are unverified, never successful. Does not rerun workloads or terminate BC sessions. Production needs explicit permission again.",
+  {
+    repo,
+    id: z.string().uuid(),
+    allowProduction: z.boolean().optional(),
+    timeoutMs: profileDeadline,
+  },
+  (a, log, signal) => api.profileCollect({ ...a, log, signal }),
+);
+tool(
+  "bc_whale_profile_analyze",
+  "Analyze a local .zip or .alcpuprofile without BC access. Returns self/inclusive hotspots, idle exclusions, activity SQL/HTTP metrics, session memory when embedded, sparse-sample warnings and a persistent JSON report. CPU sampling is not a benchmark; missing memory stays unavailable. Sensitive evidence remains local.",
+  {
+    file: z.string().min(1),
+    top: z.number().int().min(1).max(50).optional(),
+    reportFile: z.string().min(1).optional(),
+    timeoutMs: profileDeadline,
+  },
+  (a, _log, signal) => api.profileAnalyze({ ...a, signal }),
+);
 
-tool("bc_whale_info", "Describe the AL repo: projects (name, id, version, app/test), build order levels, in-repo and external dependencies, effective config (analyzers, ruleset, failOn) and targets.", { repo }, (a, log) =>
-  api.info({ repo: a.repo, log }),
+tool(
+  "bc_whale_info",
+  "Describe the AL repo: projects (name, id, version, app/test), build order levels, in-repo and external dependencies, effective config (analyzers, ruleset, failOn) and targets.",
+  { repo },
+  (a, log) => api.info({ repo: a.repo, log }),
 );
 
 tool(
   "bc_whale_symbols",
   "Download symbols (Microsoft + AppSource dependencies) for the projects into the shared package cache. Default source: global NuGet feeds, no server needed. fromTarget=true downloads from the target server/environment instead (needed for PTE dependencies only installed there).",
-  { repo, projects, fromTarget: z.boolean().optional(), target, force: z.boolean().optional().describe("Re-download"), copyToProjects: z.boolean().optional().describe("Also copy into each project's .alpackages for the VS Code AL extension") },
+  {
+    repo,
+    projects,
+    fromTarget: z.boolean().optional(),
+    target,
+    force: z.boolean().optional().describe("Re-download"),
+    copyToProjects: z.boolean().optional().describe("Also copy into each project's .alpackages for the VS Code AL extension"),
+  },
   (a, log) => api.symbols({ ...a, log }),
 );
 
@@ -153,16 +260,33 @@ tool(
   (a, log) => api.compile({ ...a, includeDependencies: a.includeDependencies ?? true, maxDiagnostics: a.maxDiagnostics ?? 50, log }),
 );
 
-tool("bc_whale_check", "Fast bugfix check: detect content changes, build affected apps and transitive dependents with fresh dependencies. Reuse only successful checks with identical inputs and output hashes. Returns compiler diagnostics, source snippets/hashes, rule help links and diagnostic delta. Does not publish or run tests.", {
-  repo, projects, force: z.boolean().optional(), analyzers: z.array(z.string()).optional(),
-  failOn: z.enum(["none", "error", "warning"]).optional(), timeoutMs,
-}, (a, log) => api.check({ ...a, maxDiagnostics: 50, log }));
+tool(
+  "bc_whale_check",
+  "Fast bugfix check: detect content changes, build affected apps and transitive dependents with fresh dependencies. Reuse only successful checks with identical inputs and output hashes. Returns compiler diagnostics, source snippets/hashes, rule help links and diagnostic delta. Does not publish or run tests.",
+  {
+    repo,
+    projects,
+    force: z.boolean().optional(),
+    analyzers: z.array(z.string()).optional(),
+    failOn: z.enum(["none", "error", "warning"]).optional(),
+    timeoutMs,
+  },
+  (a, log) => api.check({ ...a, maxDiagnostics: 50, log }),
+);
 
-tool("bc_whale_diagnostics", "Read all archived Error/Warning/Info/Hidden diagnostics without recompiling. Includes source location, snapshot SHA256/snippet and compiler helpLink. Follow nextOffset until absent. resolved IDs mean no longer reported, not proof of correctness.", {
-  repo, runId: z.string().optional(), offset: z.number().int().nonnegative().optional(),
-  limit: z.number().int().min(1).max(200).optional(), severity: z.enum(["Error", "Warning", "Info", "Hidden"]).optional(),
-  project: z.string().optional(),
-}, (a) => api.diagnostics({ ...a, limit: a.limit ?? 20 }));
+tool(
+  "bc_whale_diagnostics",
+  "Read all archived Error/Warning/Info/Hidden diagnostics without recompiling. Includes source location, snapshot SHA256/snippet and compiler helpLink. Follow nextOffset until absent. resolved IDs mean no longer reported, not proof of correctness.",
+  {
+    repo,
+    runId: z.string().optional(),
+    offset: z.number().int().nonnegative().optional(),
+    limit: z.number().int().min(1).max(200).optional(),
+    severity: z.enum(["Error", "Warning", "Info", "Hidden"]).optional(),
+    project: z.string().optional(),
+  },
+  (a) => api.diagnostics({ ...a, limit: a.limit ?? 20 }),
+);
 
 tool(
   "bc_whale_publish",
@@ -204,7 +328,10 @@ tool(
     repo,
     projects,
     target,
-    steps: z.array(z.enum(["symbols", "build", "deps", "publish", "test"])).optional().describe("Default: symbols, build, publish, test"),
+    steps: z
+      .array(z.enum(["symbols", "build", "deps", "publish", "test"]))
+      .optional()
+      .describe("Default: symbols, build, publish, test"),
     codeunits: z.array(z.string()).optional(),
     methods: z.array(z.string()).optional(),
     failOn: z.enum(["none", "error", "warning"]).optional(),
@@ -237,14 +364,27 @@ tool(
   (a, log) => api.version({ ...a, log }),
 );
 
-tool("bc_whale_launch", "Write a 'bc-whale: <target>' configuration into each project's .vscode/launch.json (for F5 debugging in VS Code).", { repo, projects, target }, (a, log) => api.launch({ ...a, log }));
+tool(
+  "bc_whale_launch",
+  "Write a 'bc-whale: <target>' configuration into each project's .vscode/launch.json (for F5 debugging in VS Code).",
+  { repo, projects, target },
+  (a, log) => api.launch({ ...a, log }),
+);
 
 tool("bc_whale_map", "Mermaid dependency map of the repo's AL projects.", { repo }, (a, log) => api.map({ ...a, log }));
 
-const selector = (what: string) => z.string().optional().describe(`${what} node selector: ns:<glob>, obj:<Type>/<Name>[#member], app:<guid>, id:, kind:, scope:, access:, or debuggable/elevation/onprem-surface; '!' negates, '+' AND, ',' OR`);
+const selector = (what: string) =>
+  z
+    .string()
+    .optional()
+    .describe(
+      `${what} node selector: ns:<glob>, obj:<Type>/<Name>[#member], app:<guid>, id:, kind:, scope:, access:, or debuggable/elevation/onprem-surface; '!' negates, '+' AND, ',' OR`,
+    );
 const graphSelection = {
-  repo, projects,
-  from: selector("Source"), to: selector("Target"),
+  repo,
+  projects,
+  from: selector("Source"),
+  to: selector("Target"),
   direction: z.enum(["callees", "callers", "both"]).optional().describe("Default: callees for from, callers for to"),
   edgeKinds: z.array(z.enum(["Direct", "Event", "Interface", "Run", "Trigger"])).optional(),
   depth: z.number().int().min(0).optional().describe("Max traversal depth, 0 = unbounded"),
@@ -255,22 +395,40 @@ const graphSelection = {
   timeoutMs,
 };
 
-tool("bc_whale_graph_build", "Build the compiler-resolved AL call graph (altool graph extract-whole) of the selected projects and their in-repo dependencies. Reused until AL sources or app.json change. Query and export build it on demand.", {
-  repo, projects, force: graphSelection.force, timeoutMs,
-}, (a, log, signal) => api.graphBuild({ ...a, log, signal }));
+tool(
+  "bc_whale_graph_build",
+  "Build the compiler-resolved AL call graph (altool graph extract-whole) of the selected projects and their in-repo dependencies. Reused until AL sources or app.json change. Query and export build it on demand.",
+  {
+    repo,
+    projects,
+    force: graphSelection.force,
+    timeoutMs,
+  },
+  (a, log, signal) => api.graphBuild({ ...a, log, signal }),
+);
 
-tool("bc_whale_graph_query", "Who calls what across apps: reachability or concrete paths over the compiler-resolved AL call graph (events, interfaces, triggers). Examples: to='obj:Codeunit/Sales-Post#Run' direction=callers; from='access:public+app:<guid>' to='access:internal+app:<guid>' paths=true.", {
-  ...graphSelection,
-  scope: z.enum(["cloud", "onprem"]).optional(),
-  paths: z.boolean().optional().describe("Enumerate concrete paths (capped sample) instead of reachable nodes"),
-  maxPaths: z.number().int().positive().optional(),
-}, (a, log, signal) => api.graphQuery({ ...a, log, signal }));
+tool(
+  "bc_whale_graph_query",
+  "Who calls what across apps: reachability or concrete paths over the compiler-resolved AL call graph (events, interfaces, triggers). Examples: to='obj:Codeunit/Sales-Post#Run' direction=callers; from='access:public+app:<guid>' to='access:internal+app:<guid>' paths=true.",
+  {
+    ...graphSelection,
+    scope: z.enum(["cloud", "onprem"]).optional(),
+    paths: z.boolean().optional().describe("Enumerate concrete paths (capped sample) instead of reachable nodes"),
+    maxPaths: z.number().int().positive().optional(),
+  },
+  (a, log, signal) => api.graphQuery({ ...a, log, signal }),
+);
 
-tool("bc_whale_graph_export", "Export the call graph or a selected subgraph as DGML (Visual Studio), GraphML (yEd, Gephi) or SARIF (code scanning), with source locations.", {
-  ...graphSelection,
-  format: z.enum(["dgml", "graphml", "sarif"]).optional(),
-  out: z.string().optional().describe("Output file; default <repo>/.bc-whale/graph/export.<format>"),
-}, (a, log, signal) => api.graphExport({ ...a, log, signal }));
+tool(
+  "bc_whale_graph_export",
+  "Export the call graph or a selected subgraph as DGML (Visual Studio), GraphML (yEd, Gephi) or SARIF (code scanning), with source locations.",
+  {
+    ...graphSelection,
+    format: z.enum(["dgml", "graphml", "sarif"]).optional(),
+    out: z.string().optional().describe("Output file; default <repo>/.bc-whale/graph/export.<format>"),
+  },
+  (a, log, signal) => api.graphExport({ ...a, log, signal }),
+);
 
 tool(
   "bc_whale_altool",
@@ -313,7 +471,9 @@ tool(
 
 tool("bc_whale_target_remove", "Remove a target.", { repo, name: z.string(), scope: z.enum(["user", "repo"]).optional() }, (a) => api.targetRemove(a));
 
-tool("bc_whale_target_check", "Resolve a target to its connection (validates container state and credentials).", { repo, target }, (a, log) => api.targetCheck({ ...a, log }));
+tool("bc_whale_target_check", "Resolve a target to its connection (validates container state and credentials).", { repo, target }, (a, log) =>
+  api.targetCheck({ ...a, log }),
+);
 
 // ---------------- containers ----------------
 
@@ -343,7 +503,9 @@ tool(
   },
 );
 
-tool("bc_whale_container_wait", "Wait until a container is ready (polls logs for 'Ready for connections!').", { name: z.string() }, (a, log) => api.containers.wait(a.name, log));
+tool("bc_whale_container_wait", "Wait until a container is ready (polls logs for 'Ready for connections!').", { name: z.string() }, (a, log) =>
+  api.containers.wait(a.name, log),
+);
 
 tool(
   "bc_whale_container_action",
@@ -352,14 +514,21 @@ tool(
   (a) => api.containers.action(a.name, a.action),
 );
 
-tool("bc_whale_container_logs", "Container logs (tail).", { name: z.string(), tail: z.number().int().optional() }, (a) => api.containers.logs(a.name, a.tail ?? 200));
+tool("bc_whale_container_logs", "Container logs (tail).", { name: z.string(), tail: z.number().int().optional() }, (a) =>
+  api.containers.logs(a.name, a.tail ?? 200),
+);
 
-tool("bc_whale_container_apps", "Apps published/installed in the container. Filter by exact app ID or name to verify a specific app without returning the full inventory.", {
-  name: z.string(),
-  appId: z.string().uuid().optional(),
-  appName: z.string().min(1).optional(),
-  installed: z.boolean().optional(),
-}, (a) => api.containers.installedApps(a.name, { appId: a.appId, appName: a.appName, installed: a.installed }));
+tool(
+  "bc_whale_container_apps",
+  "Apps published/installed in the container. Filter by exact app ID or name to verify a specific app without returning the full inventory.",
+  {
+    name: z.string(),
+    appId: z.string().uuid().optional(),
+    appName: z.string().min(1).optional(),
+    installed: z.boolean().optional(),
+  },
+  (a) => api.containers.installedApps(a.name, { appId: a.appId, appName: a.appName, installed: a.installed }),
+);
 
 tool(
   "bc_whale_container_install_apps",
@@ -368,10 +537,15 @@ tool(
   (a, log) => api.containers.installApps(a.name, [...(a.apps ?? []), ...(a.testToolkit ? TEST_TOOLKIT_APPS : [])], log),
 );
 
-tool("bc_whale_container_license", "Import a license file into a container.", { name: z.string(), file: z.string() }, (a, log) => api.containers.importLicense(a.name, a.file, log));
+tool("bc_whale_container_license", "Import a license file into a container.", { name: z.string(), file: z.string() }, (a, log) =>
+  api.containers.importLicense(a.name, a.file, log),
+);
 
-tool("bc_whale_artifact", "Resolve an artifact spec (sandbox/29/de, onprem/latest/w1, ...) to the artifact URL and version.", { spec: z.string(), country: z.string().optional() }, (a) =>
-  api.containers.artifact(a.spec, a.country),
+tool(
+  "bc_whale_artifact",
+  "Resolve an artifact spec (sandbox/29/de, onprem/latest/w1, ...) to the artifact URL and version.",
+  { spec: z.string(), country: z.string().optional() },
+  (a) => api.containers.artifact(a.spec, a.country),
 );
 
 // ---------------- cloud ----------------
@@ -382,19 +556,37 @@ tool("bc_whale_cloud_environments", "List BC online environments (admin center A
 tool(
   "bc_whale_cloud_create",
   "Create a BC online sandbox environment. Optionally register it as target.",
-  { tenant, name: z.string(), countryCode: z.string(), applicationVersion: z.string().optional(), ringName: z.string().optional(), registerTarget: z.boolean().optional(), repo },
+  {
+    tenant,
+    name: z.string(),
+    countryCode: z.string(),
+    applicationVersion: z.string().optional(),
+    ringName: z.string().optional(),
+    registerTarget: z.boolean().optional(),
+    repo,
+  },
   async (a) => {
     const r = await api.cloud.createEnvironment(a.name, a);
-    if (a.registerTarget) api.targetAdd({ repo: a.repo, name: a.name, target: { type: "cloud", environmentName: a.name, environmentType: "Sandbox", ...(a.tenant ? { tenant: a.tenant } : {}) } });
+    if (a.registerTarget)
+      api.targetAdd({
+        repo: a.repo,
+        name: a.name,
+        target: { type: "cloud", environmentName: a.name, environmentType: "Sandbox", ...(a.tenant ? { tenant: a.tenant } : {}) },
+      });
     return r;
   },
 );
-tool("bc_whale_cloud_copy", "Copy an environment to a new sandbox.", { tenant, source: z.string(), target: z.string() }, (a) => api.cloud.copyEnvironment(a.source, a.target, a));
+tool("bc_whale_cloud_copy", "Copy an environment to a new sandbox.", { tenant, source: z.string(), target: z.string() }, (a) =>
+  api.cloud.copyEnvironment(a.source, a.target, a),
+);
 tool("bc_whale_cloud_delete", "Delete an environment.", { tenant, name: z.string() }, (a) => api.cloud.deleteEnvironment(a.name, a));
 tool("bc_whale_cloud_operations", "Environment operations (create/copy/update status).", { tenant, name: z.string() }, (a) => api.cloud.operations(a.name, a));
 tool("bc_whale_cloud_apps", "Apps installed in an environment.", { tenant, name: z.string() }, (a) => api.cloud.listApps(a.name, a));
-tool("bc_whale_cloud_install_app", "Install an AppSource app into an environment.", { tenant, name: z.string(), appId: z.string(), version: z.string().optional() }, (a) =>
-  api.cloud.installApp(a.name, a.appId, a),
+tool(
+  "bc_whale_cloud_install_app",
+  "Install an AppSource app into an environment.",
+  { tenant, name: z.string(), appId: z.string(), version: z.string().optional() },
+  (a) => api.cloud.installApp(a.name, a.appId, a),
 );
 
 await server.connect(new StdioServerTransport());

@@ -2,8 +2,8 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { Command, Option } from "commander";
-import * as api from "./api.js";
 import { resolveAltool } from "./altool.js";
+import * as api from "./api.js";
 import type { Target } from "./config.js";
 import { TEST_TOOLKIT_APPS } from "./docker.js";
 import { mergeEnv, stderrLogger } from "./exec.js";
@@ -16,7 +16,13 @@ program
   .option("-r, --repo <path>", "repository (or any folder inside it); defaults to the current directory")
   .option("-q, --quiet", "suppress progress output");
 
-const list = (v: string, prev: string[] = []) => prev.concat(v.split(",").map((s) => s.trim()).filter(Boolean));
+const list = (v: string, prev: string[] = []) =>
+  prev.concat(
+    v
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
 
 function ctx<T extends object = object>(extra?: T) {
   const g = program.opts();
@@ -40,8 +46,11 @@ function runProfile(fn: (signal: AbortSignal) => Promise<unknown>) {
     const controller = new AbortController();
     const cancel = () => controller.abort(new Error("Profiling cancelled by Ctrl+C."));
     process.once("SIGINT", cancel);
-    try { return await fn(controller.signal); }
-    finally { process.removeListener("SIGINT", cancel); }
+    try {
+      return await fn(controller.signal);
+    } finally {
+      process.removeListener("SIGINT", cancel);
+    }
   });
 }
 
@@ -54,18 +63,30 @@ const positive = (v: string) => {
 };
 const timeoutOpt = () => new Option("--timeout-ms <n>", "maximum duration per compiler/publish/test process (default 600000)").argParser(positive);
 
-program.command("doctor").description("check tools and prerequisites").action(() => run(() => api.doctor()));
-program.command("info").description("projects, build order, dependencies, effective config and targets").action(() => run(() => api.info(ctx())));
-program.command("validate").description("validate baseline -> persistent seed -> candidate upgrade -> data assertions on an explicitly authorized disposable target")
+program
+  .command("doctor")
+  .description("check tools and prerequisites")
+  .action(() => run(() => api.doctor()));
+program
+  .command("info")
+  .description("projects, build order, dependencies, effective config and targets")
+  .action(() => run(() => api.info(ctx())));
+program
+  .command("validate")
+  .description("validate baseline -> persistent seed -> candidate upgrade -> data assertions on an explicitly authorized disposable target")
   .requiredOption("--baseline-repo <path>", "separate baseline repository")
   .requiredOption("-p, --projects <names>", "explicit production and test apps, no wildcards", list)
   .requiredOption("-t, --target <name>", "explicit disposable target")
   .option("--company <name>", "dedicated validation company (exclusive with --companies)")
   .option("--companies <names>", "explicit dedicated companies, comma separated; checks company-set drift", list)
-  .option("--baseline-package <sha256=path>", "hash-pinned released baseline .app; repeat for every selected production app", (value: string, previous: { file: string; sha256: string }[] = []) => {
-    if (!/^[a-f0-9]{64}=.+$/i.test(value)) throw new Error("Expected SHA256=absolute-package-path.");
-    return previous.concat({ sha256: value.slice(0, 64), file: value.slice(65) });
-  })
+  .option(
+    "--baseline-package <sha256=path>",
+    "hash-pinned released baseline .app; repeat for every selected production app",
+    (value: string, previous: { file: string; sha256: string }[] = []) => {
+      if (!/^[a-f0-9]{64}=.+$/i.test(value)) throw new Error("Expected SHA256=absolute-package-path.");
+      return previous.concat({ sha256: value.slice(0, 64), file: value.slice(65) });
+    },
+  )
   .addOption(new Option("--fail-on <severity>", "build threshold; warnings still reported (default warning)").choices(["error", "warning"]))
   .requiredOption("--seed-codeunits <list>", "baseline seed test codeunits", list)
   .requiredOption("--seed-methods <list>", "baseline persistent seed methods", list)
@@ -73,29 +94,64 @@ program.command("validate").description("validate baseline -> persistent seed ->
   .requiredOption("--verify-methods <list>", "candidate data verification methods", list)
   .option("--authorized-disposable-target", "acknowledge authorization for installing fixture apps and persistent synthetic data")
   .addOption(timeoutOpt())
-  .action((o) => run(() => api.validateLifecycle(ctx({
-    baselineRepo: o.baselineRepo, projects: o.projects, target: o.target, company: o.company,
-    companies: o.companies, baselinePackages: o.baselinePackage, failOn: o.failOn,
-    seedCodeunits: o.seedCodeunits, seedMethods: o.seedMethods, verifyCodeunits: o.verifyCodeunits,
-    verifyMethods: o.verifyMethods, authorizedDisposableTarget: o.authorizedDisposableTarget === true, timeoutMs: o.timeoutMs,
-  }))));
-program.command("map").description("mermaid dependency map of the repo (altool workspace map)").action(() => run(() => api.map(ctx())));
-const graphOptions = (command: Command) => command
-  .addOption(projectsOpt())
-  .option("--from <selector>", "source selector, e.g. obj:Codeunit/Sales-Post or ns:MyCompany.Sales*")
-  .option("--to <selector>", "target selector")
-  .addOption(new Option("--direction <direction>").choices(["callees", "callers", "both"]))
-  .option("--edge-kinds <kinds>", "Direct,Event,Interface,Run,Trigger", list)
-  .addOption(new Option("--depth <n>", "max traversal depth (0 = unbounded)").argParser((v) => (v === "0" ? 0 : positive(v))))
-  .option("--resolved-only", "only statically resolved edges")
-  .option("--frontier <selector>", "nearest nodes matching this selector")
-  .option("--exclude <selector>", "prune nodes matching this selector")
-  .option("--force", "rebuild the graph")
-  .addOption(timeoutOpt());
-const graphSel = (o: any) => ({ projects: o.projects, from: o.from, to: o.to, direction: o.direction, edgeKinds: o.edgeKinds, depth: o.depth,
-  resolvedOnly: o.resolvedOnly, frontier: o.frontier, exclude: o.exclude, force: o.force, timeoutMs: o.timeoutMs });
+  .action((o) =>
+    run(() =>
+      api.validateLifecycle(
+        ctx({
+          baselineRepo: o.baselineRepo,
+          projects: o.projects,
+          target: o.target,
+          company: o.company,
+          companies: o.companies,
+          baselinePackages: o.baselinePackage,
+          failOn: o.failOn,
+          seedCodeunits: o.seedCodeunits,
+          seedMethods: o.seedMethods,
+          verifyCodeunits: o.verifyCodeunits,
+          verifyMethods: o.verifyMethods,
+          authorizedDisposableTarget: o.authorizedDisposableTarget === true,
+          timeoutMs: o.timeoutMs,
+        }),
+      ),
+    ),
+  );
+program
+  .command("map")
+  .description("mermaid dependency map of the repo (altool workspace map)")
+  .action(() => run(() => api.map(ctx())));
+const graphOptions = (command: Command) =>
+  command
+    .addOption(projectsOpt())
+    .option("--from <selector>", "source selector, e.g. obj:Codeunit/Sales-Post or ns:MyCompany.Sales*")
+    .option("--to <selector>", "target selector")
+    .addOption(new Option("--direction <direction>").choices(["callees", "callers", "both"]))
+    .option("--edge-kinds <kinds>", "Direct,Event,Interface,Run,Trigger", list)
+    .addOption(new Option("--depth <n>", "max traversal depth (0 = unbounded)").argParser((v) => (v === "0" ? 0 : positive(v))))
+    .option("--resolved-only", "only statically resolved edges")
+    .option("--frontier <selector>", "nearest nodes matching this selector")
+    .option("--exclude <selector>", "prune nodes matching this selector")
+    .option("--force", "rebuild the graph")
+    .addOption(timeoutOpt());
+const graphSel = (o: any) => ({
+  projects: o.projects,
+  from: o.from,
+  to: o.to,
+  direction: o.direction,
+  edgeKinds: o.edgeKinds,
+  depth: o.depth,
+  resolvedOnly: o.resolvedOnly,
+  frontier: o.frontier,
+  exclude: o.exclude,
+  force: o.force,
+  timeoutMs: o.timeoutMs,
+});
 const graph = program.command("graph").description("compiler-resolved AL call graph across apps (altool graph)");
-graph.command("build").description("build or refresh the graph").addOption(projectsOpt()).option("--force", "rebuild").addOption(timeoutOpt())
+graph
+  .command("build")
+  .description("build or refresh the graph")
+  .addOption(projectsOpt())
+  .option("--force", "rebuild")
+  .addOption(timeoutOpt())
   .action((o) => run(() => api.graphBuild(ctx({ projects: o.projects, force: o.force, timeoutMs: o.timeoutMs }))));
 graphOptions(graph.command("query").description("reachable nodes or paths"))
   .addOption(new Option("--scope <scope>").choices(["cloud", "onprem"]))
@@ -108,33 +164,57 @@ graphOptions(graph.command("export").description("export the graph or a subgraph
   .action((o) => run(() => api.graphExport(ctx({ ...graphSel(o), format: o.format, out: o.out }))));
 const analyzers = program.command("analyzers").description("resolve and provision all configured custom analyzers");
 analyzers.command("status").action(() => run(() => api.analyzers(ctx())));
-analyzers.command("prepare").requiredOption("--source <folder>", "trusted local ALCops suite folder, including companion DLLs")
+analyzers
+  .command("prepare")
+  .requiredOption("--source <folder>", "trusted local ALCops suite folder, including companion DLLs")
   .action((o) => run(() => api.analyzers(ctx({ source: o.source }))));
 const fix = program.command("fix").description("record reproduced bug and verify an agent's source correction");
-fix.command("start").requiredOption("--issue <text>", "concrete symptom").addOption(projectsOpt()).addOption(targetOpt())
-  .option("--codeunits <list>", "regression test codeunits", list).option("--methods <list>", "regression test methods", list)
+fix
+  .command("start")
+  .requiredOption("--issue <text>", "concrete symptom")
+  .addOption(projectsOpt())
+  .addOption(targetOpt())
+  .option("--codeunits <list>", "regression test codeunits", list)
+  .option("--methods <list>", "regression test methods", list)
   .action((o) => run(() => api.fixStart(ctx({ issue: o.issue, projects: o.projects ?? [], target: o.target, codeunits: o.codeunits, methods: o.methods }))));
 fix.command("verify <id>").action((id) => run(() => api.fixVerify(ctx({ id }))));
 const debug = program.command("debug").description("official AL snapshot debugging and CPU profiling MCP proxies");
-debug.command("register").requiredOption("--target <name>", "explicit troubleshooting target")
-  .option("--host <hosts>", "copilot,vscode,repo", list).option("--api-port <n>", "API/OData MCP port, not dev port", positive)
+debug
+  .command("register")
+  .requiredOption("--target <name>", "explicit troubleshooting target")
+  .option("--host <hosts>", "copilot,vscode,repo", list)
+  .option("--api-port <n>", "API/OData MCP port, not dev port", positive)
   .option("--allow-production", "explicitly permit production troubleshooting")
   .action((o) => run(() => api.registerTroubleshooting(ctx({ target: o.target, hosts: o.host, apiPort: o.apiPort, allowProduction: o.allowProduction }))));
-debug.command("proxy").requiredOption("--target <name>", "explicit target")
+debug
+  .command("proxy")
+  .requiredOption("--target <name>", "explicit target")
   .addOption(new Option("--kind <kind>").choices(["profile", "snapshot"]).makeOptionMandatory())
-  .option("--api-port <n>", "API/OData MCP port", positive).option("--allow-production", "permit production")
+  .option("--api-port <n>", "API/OData MCP port", positive)
+  .option("--allow-production", "permit production")
   .action(async (o) => {
     try {
       const proxy = await api.troubleshootingProxy(ctx({ target: o.target, kind: o.kind, apiPort: o.apiPort, allowProduction: o.allowProduction }));
       const child = spawn(proxy.command, proxy.args, { cwd: proxy.cwd, env: mergeEnv(proxy.env), stdio: "inherit", windowsHide: true });
-      child.on("error", (e) => { process.stderr.write(`${e.message}\n`); process.exitCode = 1; });
-      child.on("exit", (code) => { process.exitCode = code ?? 1; });
-    } catch (e) { process.stderr.write(`error: ${e instanceof Error ? e.message : String(e)}\n`); process.exitCode = 1; }
+      child.on("error", (e) => {
+        process.stderr.write(`${e.message}\n`);
+        process.exitCode = 1;
+      });
+      child.on("exit", (code) => {
+        process.exitCode = code ?? 1;
+      });
+    } catch (e) {
+      process.stderr.write(`error: ${e instanceof Error ? e.message : String(e)}\n`);
+      process.exitCode = 1;
+    }
   });
 
 const profile = program.command("profile").description("schedule, collect and locally analyze official AL CPU profiles");
-const profileTimeout = (defaultValue: number) => new Option("--timeout-ms <n>", "total proxy-operation deadline; cleanup may take up to 6s").argParser(positive).default(defaultValue);
-profile.command("schedule").requiredOption("-t, --target <name>", "explicit authorized target")
+const profileTimeout = (defaultValue: number) =>
+  new Option("--timeout-ms <n>", "total proxy-operation deadline; cleanup may take up to 6s").argParser(positive).default(defaultValue);
+profile
+  .command("schedule")
+  .requiredOption("-t, --target <name>", "explicit authorized target")
   .requiredOption("--session-id <n>", "actual Business Central NST session id", positive)
   .option("--authorized-session", "acknowledge authorization to profile this session")
   .option("--duration-seconds <n>", "capture window, 1..3600 seconds", positive)
@@ -144,21 +224,38 @@ profile.command("schedule").requiredOption("-t, --target <name>", "explicit auth
   .option("--api-port <n>", "API/OData MCP port, never development port 7049", positive)
   .option("--allow-production", "explicitly permit production capture")
   .addOption(profileTimeout(60_000))
-  .action(o => runProfile(signal => api.profileSchedule(ctx({
-    target: o.target, sessionId: o.sessionId, authorizedSession: o.authorizedSession === true,
-    durationSeconds: o.durationSeconds, samplingIntervalMs: o.samplingIntervalMs,
-    profileCreationThresholdMs: o.profileCreationThresholdMs, description: o.description,
-    apiPort: o.apiPort, allowProduction: o.allowProduction, timeoutMs: o.timeoutMs, signal,
-  }))));
-profile.command("collect <id>").description("stop and collect an existing capture; retry delayed empty results on the SAME schedule")
+  .action((o) =>
+    runProfile((signal) =>
+      api.profileSchedule(
+        ctx({
+          target: o.target,
+          sessionId: o.sessionId,
+          authorizedSession: o.authorizedSession === true,
+          durationSeconds: o.durationSeconds,
+          samplingIntervalMs: o.samplingIntervalMs,
+          profileCreationThresholdMs: o.profileCreationThresholdMs,
+          description: o.description,
+          apiPort: o.apiPort,
+          allowProduction: o.allowProduction,
+          timeoutMs: o.timeoutMs,
+          signal,
+        }),
+      ),
+    ),
+  );
+profile
+  .command("collect <id>")
+  .description("stop and collect an existing capture; retry delayed empty results on the SAME schedule")
   .option("--allow-production", "explicitly permit collection from production")
   .addOption(profileTimeout(180_000))
-  .action((id, o) => runProfile(signal => api.profileCollect(ctx({ id, allowProduction: o.allowProduction, timeoutMs: o.timeoutMs, signal }))));
-profile.command("analyze <file>").description("analyze a local ZIP or .alcpuprofile without connecting to BC")
+  .action((id, o) => runProfile((signal) => api.profileCollect(ctx({ id, allowProduction: o.allowProduction, timeoutMs: o.timeoutMs, signal }))));
+profile
+  .command("analyze <file>")
+  .description("analyze a local ZIP or .alcpuprofile without connecting to BC")
   .option("--top <n>", "hotspots per activity, 1..50", positive)
   .option("--report-file <path>", "JSON report; default <input>.analysis.json")
   .addOption(profileTimeout(60_000))
-  .action((file, o) => runProfile(signal => api.profileAnalyze({ file, top: o.top, reportFile: o.reportFile, timeoutMs: o.timeoutMs, signal })));
+  .action((file, o) => runProfile((signal) => api.profileAnalyze({ file, top: o.top, reportFile: o.reportFile, timeoutMs: o.timeoutMs, signal })));
 
 program
   .command("symbols")
@@ -168,7 +265,9 @@ program
   .addOption(targetOpt())
   .option("--force", "re-download even when cached")
   .option("--copy-to-projects", "also copy symbols into each project's .alpackages (for the VS Code AL extension)")
-  .action((o) => run(() => api.symbols(ctx({ projects: o.projects, fromTarget: o.fromTarget, target: o.target, force: o.force, copyToProjects: o.copyToProjects }))));
+  .action((o) =>
+    run(() => api.symbols(ctx({ projects: o.projects, fromTarget: o.fromTarget, target: o.target, force: o.force, copyToProjects: o.copyToProjects }))),
+  );
 
 program
   .command("build")
@@ -182,31 +281,61 @@ program
   .option("--no-info", "hide Info/Hidden in response only; keep the complete archive")
   .addOption(timeoutOpt())
   .option("--max-diagnostics <n>", "limit diagnostics in output", (v) => parseInt(v, 10))
-  .action((o) => run(() => api.compile(ctx({ projects: o.projects, includeDependencies: o.deps, analyzers: o.analyzers, failOn: o.failOn, includeInfo: o.info, maxDiagnostics: o.maxDiagnostics, timeoutMs: o.timeoutMs }))));
+  .action((o) =>
+    run(() =>
+      api.compile(
+        ctx({
+          projects: o.projects,
+          includeDependencies: o.deps,
+          analyzers: o.analyzers,
+          failOn: o.failOn,
+          includeInfo: o.info,
+          maxDiagnostics: o.maxDiagnostics,
+          timeoutMs: o.timeoutMs,
+        }),
+      ),
+    ),
+  );
 
 for (const name of ["check", "watch"]) {
-  program.command(name)
-    .description(name === "check" ? "check changed apps and their dependents; reuse only a successful unchanged check" : "debounced serial checks on source edits (JSON lines; Ctrl+C stops)")
+  program
+    .command(name)
+    .description(
+      name === "check"
+        ? "check changed apps and their dependents; reuse only a successful unchanged check"
+        : "debounced serial checks on source edits (JSON lines; Ctrl+C stops)",
+    )
     .addOption(projectsOpt())
     .option("--force", "check all selected apps even when unchanged")
     .option("--analyzers <list>", "override analyzers", list)
     .addOption(new Option("--fail-on <level>").choices(["none", "error", "warning"]))
     .addOption(timeoutOpt())
     .option("--debounce-ms <n>", "watch debounce (default 300)", positive)
-    .action((o) => run(async () => {
-      const options = ctx({ projects: o.projects, force: o.force, analyzers: o.analyzers, failOn: o.failOn, timeoutMs: o.timeoutMs });
-      if (name === "check") return api.check(options);
-      const root = (await api.info(options)).root;
-      const controller = new AbortController();
-      const stop = () => controller.abort();
-      process.once("SIGINT", stop); process.once("SIGTERM", stop);
-      try {
-        await watchChecks(root, () => api.check(options), { signal: controller.signal, debounceMs: o.debounceMs, onResult: (r) => process.stdout.write(`${JSON.stringify(r)}\n`) });
-      } finally { process.removeListener("SIGINT", stop); process.removeListener("SIGTERM", stop); }
-    }));
+    .action((o) =>
+      run(async () => {
+        const options = ctx({ projects: o.projects, force: o.force, analyzers: o.analyzers, failOn: o.failOn, timeoutMs: o.timeoutMs });
+        if (name === "check") return api.check(options);
+        const root = (await api.info(options)).root;
+        const controller = new AbortController();
+        const stop = () => controller.abort();
+        process.once("SIGINT", stop);
+        process.once("SIGTERM", stop);
+        try {
+          await watchChecks(root, () => api.check(options), {
+            signal: controller.signal,
+            debounceMs: o.debounceMs,
+            onResult: (r) => process.stdout.write(`${JSON.stringify(r)}\n`),
+          });
+        } finally {
+          process.removeListener("SIGINT", stop);
+          process.removeListener("SIGTERM", stop);
+        }
+      }),
+    );
 }
 
-program.command("diagnostics")
+program
+  .command("diagnostics")
   .description("page the complete archived diagnostics with source evidence; no compilation")
   .option("--run-id <id>", "specific build run; default latest")
   .option("--offset <n>", "zero-based offset", Number)
@@ -229,7 +358,19 @@ program
   .addOption(timeoutOpt())
   .action((o) =>
     run(() =>
-      api.deploy(ctx({ projects: o.projects, target: o.target, includeTests: o.tests, includeDependencies: o.deps, withDeps: o.withDeps, schemaUpdateMode: o.schemaUpdateMode, forceUpgrade: o.forceUpgrade, stopOnError: !o.continueOnError, timeoutMs: o.timeoutMs })),
+      api.deploy(
+        ctx({
+          projects: o.projects,
+          target: o.target,
+          includeTests: o.tests,
+          includeDependencies: o.deps,
+          withDeps: o.withDeps,
+          schemaUpdateMode: o.schemaUpdateMode,
+          forceUpgrade: o.forceUpgrade,
+          stopOnError: !o.continueOnError,
+          timeoutMs: o.timeoutMs,
+        }),
+      ),
     ),
   );
 
@@ -249,7 +390,20 @@ program
     process.once("SIGINT", abort);
     process.once("SIGTERM", abort);
     try {
-      await run(() => api.test(ctx({ projects: o.projects, target: o.target, codeunits: o.codeunits, methods: o.methods, company: o.company, coverage: o.coverage, timeoutMs: o.timeoutMs, signal: controller.signal })));
+      await run(() =>
+        api.test(
+          ctx({
+            projects: o.projects,
+            target: o.target,
+            codeunits: o.codeunits,
+            methods: o.methods,
+            company: o.company,
+            coverage: o.coverage,
+            timeoutMs: o.timeoutMs,
+            signal: controller.signal,
+          }),
+        ),
+      );
     } finally {
       process.removeListener("SIGINT", abort);
       process.removeListener("SIGTERM", abort);
@@ -269,7 +423,24 @@ program
   .addOption(timeoutOpt())
   .addOption(new Option("--fail-on <level>").choices(["none", "error", "warning"]))
   .addOption(new Option("--schema-update-mode <mode>").choices(["Synchronize", "ForceSync", "Recreate"]))
-  .action((o) => run(() => api.cycle(ctx({ projects: o.projects, target: o.target, steps: o.steps, codeunits: o.codeunits, methods: o.methods, forceSymbols: o.forceSymbols, failOn: o.failOn, schemaUpdateMode: o.schemaUpdateMode, incremental: o.incremental, timeoutMs: o.timeoutMs }))));
+  .action((o) =>
+    run(() =>
+      api.cycle(
+        ctx({
+          projects: o.projects,
+          target: o.target,
+          steps: o.steps,
+          codeunits: o.codeunits,
+          methods: o.methods,
+          forceSymbols: o.forceSymbols,
+          failOn: o.failOn,
+          schemaUpdateMode: o.schemaUpdateMode,
+          incremental: o.incremental,
+          timeoutMs: o.timeoutMs,
+        }),
+      ),
+    ),
+  );
 
 program
   .command("deps")
@@ -319,8 +490,19 @@ target
     run(() => {
       let t: Target;
       if (o.docker) t = { type: "docker", container: o.docker };
-      else if (o.cloud) t = { type: "cloud", environmentName: o.cloud, environmentType: o.production ? "Production" : "Sandbox", ...(o.tenant ? { tenant: o.tenant } : {}) };
-      else if (o.onprem) t = { type: "onprem", server: o.onprem, serverInstance: o.instance, ...(o.port ? { port: o.port } : {}), authentication: o.auth ?? "UserPassword", ...(o.user ? { username: o.user } : {}), ...(o.passwordEnv ? { passwordEnv: o.passwordEnv } : {}), ...(o.tenant ? { tenant: o.tenant } : {}) };
+      else if (o.cloud)
+        t = { type: "cloud", environmentName: o.cloud, environmentType: o.production ? "Production" : "Sandbox", ...(o.tenant ? { tenant: o.tenant } : {}) };
+      else if (o.onprem)
+        t = {
+          type: "onprem",
+          server: o.onprem,
+          serverInstance: o.instance,
+          ...(o.port ? { port: o.port } : {}),
+          authentication: o.auth ?? "UserPassword",
+          ...(o.user ? { username: o.user } : {}),
+          ...(o.passwordEnv ? { passwordEnv: o.passwordEnv } : {}),
+          ...(o.tenant ? { tenant: o.tenant } : {}),
+        };
       else throw new Error("Specify --docker, --cloud or --onprem");
       if (o.company) t.company = o.company;
       return api.targetAdd(ctx({ name, target: t, scope: o.scope, makeDefault: o.default }));
@@ -330,7 +512,10 @@ target
   .command("remove <name>")
   .addOption(new Option("--scope <scope>").choices(["user", "repo"]).default("user"))
   .action((name, o) => run(() => api.targetRemove(ctx({ name, scope: o.scope }))));
-target.command("check [name]").description("resolve a target to its connection (validates container/credentials)").action((name) => run(() => api.targetCheck(ctx({ target: name }))));
+target
+  .command("check [name]")
+  .description("resolve a target to its connection (validates container/credentials)")
+  .action((name) => run(() => api.targetCheck(ctx({ target: name }))));
 
 // ---- containers ----
 const container = program.command("container").description("local BC docker containers using the generic image directly (no BcContainerHelper)");
@@ -353,16 +538,42 @@ container
   .action((name, o) =>
     run(() =>
       api.containers.create({
-        name, artifact: o.artifact, country: o.country, username: o.user, password: o.passwordEnv ? process.env[o.passwordEnv] : undefined,
-        auth: o.auth, memory: o.memory, image: o.image, isolation: o.isolation, licenseFile: o.license, publishPorts: o.publishPorts,
-        replace: o.replace, wait: o.wait, makeDefault: o.default, repo: program.opts().repo, log: ctx().log,
+        name,
+        artifact: o.artifact,
+        country: o.country,
+        username: o.user,
+        password: o.passwordEnv ? process.env[o.passwordEnv] : undefined,
+        auth: o.auth,
+        memory: o.memory,
+        image: o.image,
+        isolation: o.isolation,
+        licenseFile: o.license,
+        publishPorts: o.publishPorts,
+        replace: o.replace,
+        wait: o.wait,
+        makeDefault: o.default,
+        repo: program.opts().repo,
+        log: ctx().log,
       }),
     ),
   );
-for (const action of ["start", "stop", "restart", "remove"] as const) container.command(`${action} <name>`).action((name) => run(() => api.containers.action(name, action)));
-container.command("wait <name>").description("wait until the container is ready").action((name) => run(() => api.containers.wait(name, ctx().log)));
-container.command("logs <name>").option("--tail <n>", "lines", (v) => parseInt(v, 10), 200).action((name, o) => run(async () => { process.stdout.write(`${await api.containers.logs(name, o.tail)}\n`); }));
-container.command("apps <name>").description("published and installed apps")
+for (const action of ["start", "stop", "restart", "remove"] as const)
+  container.command(`${action} <name>`).action((name) => run(() => api.containers.action(name, action)));
+container
+  .command("wait <name>")
+  .description("wait until the container is ready")
+  .action((name) => run(() => api.containers.wait(name, ctx().log)));
+container
+  .command("logs <name>")
+  .option("--tail <n>", "lines", (v) => parseInt(v, 10), 200)
+  .action((name, o) =>
+    run(async () => {
+      process.stdout.write(`${await api.containers.logs(name, o.tail)}\n`);
+    }),
+  );
+container
+  .command("apps <name>")
+  .description("published and installed apps")
   .option("--app-id <id>", "filter by exact app ID")
   .option("--app-name <name>", "filter by exact app name")
   .option("--installed", "only installed apps")
@@ -378,13 +589,24 @@ container
   .description("store the credential for an existing container (DPAPI)")
   .requiredOption("--user <name>")
   .option("--password-env <var>", "env var holding the password; otherwise prompted")
-  .action((name, o) => run(async () => api.containers.setCredential(name, o.user, o.passwordEnv ? process.env[o.passwordEnv] ?? "" : await promptHidden("Password: "))));
-container.command("artifact <spec>").description("resolve an artifact spec to a URL").option("--country <code>", "default country", "w1").action((spec, o) => run(() => api.containers.artifact(spec, o.country)));
+  .action((name, o) =>
+    run(async () => api.containers.setCredential(name, o.user, o.passwordEnv ? (process.env[o.passwordEnv] ?? "") : await promptHidden("Password: "))),
+  );
+container
+  .command("artifact <spec>")
+  .description("resolve an artifact spec to a URL")
+  .option("--country <code>", "default country", "w1")
+  .action((spec, o) => run(() => api.containers.artifact(spec, o.country)));
 
 // ---- cloud ----
-const cloudCmd = program.command("cloud").description("BC online environments via the admin center API (token: az login / BC_ACCESS_TOKEN / client credentials)");
+const cloudCmd = program
+  .command("cloud")
+  .description("BC online environments via the admin center API (token: az login / BC_ACCESS_TOKEN / client credentials)");
 const tenantOpt = () => new Option("--tenant <tenant>", "AAD tenant");
-cloudCmd.command("list").addOption(tenantOpt()).action((o) => run(() => api.cloud.listEnvironments({ tenant: o.tenant })));
+cloudCmd
+  .command("list")
+  .addOption(tenantOpt())
+  .action((o) => run(() => api.cloud.listEnvironments({ tenant: o.tenant })));
 cloudCmd
   .command("create <name>")
   .addOption(tenantOpt())
@@ -395,15 +617,32 @@ cloudCmd
   .action((name, o) =>
     run(async () => {
       const r = await api.cloud.createEnvironment(name, { tenant: o.tenant, countryCode: o.country, applicationVersion: o.version, ringName: o.ring });
-      if (o.register) api.targetAdd(ctx({ name, target: { type: "cloud", environmentName: name, environmentType: "Sandbox", ...(o.tenant ? { tenant: o.tenant } : {}) } }));
+      if (o.register)
+        api.targetAdd(ctx({ name, target: { type: "cloud", environmentName: name, environmentType: "Sandbox", ...(o.tenant ? { tenant: o.tenant } : {}) } }));
       return r;
     }),
   );
-cloudCmd.command("copy <source> <target>").addOption(tenantOpt()).action((s, t, o) => run(() => api.cloud.copyEnvironment(s, t, { tenant: o.tenant })));
-cloudCmd.command("delete <name>").addOption(tenantOpt()).action((n, o) => run(() => api.cloud.deleteEnvironment(n, { tenant: o.tenant })));
-cloudCmd.command("operations <name>").addOption(tenantOpt()).action((n, o) => run(() => api.cloud.operations(n, { tenant: o.tenant })));
-cloudCmd.command("apps <name>").addOption(tenantOpt()).action((n, o) => run(() => api.cloud.listApps(n, { tenant: o.tenant })));
-cloudCmd.command("install <name> <appId>").addOption(tenantOpt()).option("--version <v>").action((n, id, o) => run(() => api.cloud.installApp(n, id, { tenant: o.tenant, version: o.version })));
+cloudCmd
+  .command("copy <source> <target>")
+  .addOption(tenantOpt())
+  .action((s, t, o) => run(() => api.cloud.copyEnvironment(s, t, { tenant: o.tenant })));
+cloudCmd
+  .command("delete <name>")
+  .addOption(tenantOpt())
+  .action((n, o) => run(() => api.cloud.deleteEnvironment(n, { tenant: o.tenant })));
+cloudCmd
+  .command("operations <name>")
+  .addOption(tenantOpt())
+  .action((n, o) => run(() => api.cloud.operations(n, { tenant: o.tenant })));
+cloudCmd
+  .command("apps <name>")
+  .addOption(tenantOpt())
+  .action((n, o) => run(() => api.cloud.listApps(n, { tenant: o.tenant })));
+cloudCmd
+  .command("install <name> <appId>")
+  .addOption(tenantOpt())
+  .option("--version <v>")
+  .action((n, id, o) => run(() => api.cloud.installApp(n, id, { tenant: o.tenant, version: o.version })));
 
 // ---- auth / mcp / passthrough ----
 program
@@ -436,20 +675,33 @@ mcp
   .option("--bc-configuration <name>", "pin the Business Central MCP configuration")
   .option("--azure-devops <organization>", "also register the remote Azure DevOps MCP server for an organization")
   .option("--graph-enterprise", "also register the Microsoft Graph Enterprise MCP server (preview)")
-  .action((o) => run(() => api.registerMcp(ctx({
-    hosts: o.host,
-    almcp: o.almcp,
-    name: o.name,
-    businessCentral: o.businessCentral ? {
-      tenantId: o.bcTenant,
-      environmentName: o.bcEnvironment,
-      company: o.bcCompany,
-      configurationName: o.bcConfiguration,
-    } : undefined,
-    azureDevOpsOrganization: o.azureDevops,
-    graphEnterprise: o.graphEnterprise,
-  }) as any)));
-mcp.command("serve").description("run the bc-whale MCP server on stdio").action(async () => { await import("./mcp.js"); });
+  .action((o) =>
+    run(() =>
+      api.registerMcp(
+        ctx({
+          hosts: o.host,
+          almcp: o.almcp,
+          name: o.name,
+          businessCentral: o.businessCentral
+            ? {
+                tenantId: o.bcTenant,
+                environmentName: o.bcEnvironment,
+                company: o.bcCompany,
+                configurationName: o.bcConfiguration,
+              }
+            : undefined,
+          azureDevOpsOrganization: o.azureDevops,
+          graphEnterprise: o.graphEnterprise,
+        }) as any,
+      ),
+    ),
+  );
+mcp
+  .command("serve")
+  .description("run the bc-whale MCP server on stdio")
+  .action(async () => {
+    await import("./mcp.js");
+  });
 
 program
   .command("almcp")

@@ -47,7 +47,10 @@ export function sourceFingerprint(projects: AlProject[]): string {
       const stat = statSync(path);
       if (stat.isDirectory()) walk(root, path);
       else if (extname(name).toLowerCase() === ".al" || name.toLowerCase() === "app.json") {
-        hash.update(`${relative(root, path)}\0`).update(readFileSync(path)).update("\0");
+        hash
+          .update(`${relative(root, path)}\0`)
+          .update(readFileSync(path))
+          .update("\0");
       }
     }
   };
@@ -59,7 +62,15 @@ export function sourceFingerprint(projects: AlProject[]): string {
 }
 
 function selectionKey(projects: AlProject[]): string {
-  return createHash("sha256").update(projects.map((p) => p.path).sort().join("\n")).digest("hex").slice(0, 12);
+  return createHash("sha256")
+    .update(
+      projects
+        .map((p) => p.path)
+        .sort()
+        .join("\n"),
+    )
+    .digest("hex")
+    .slice(0, 12);
 }
 
 /** altool graph commands report bad input as an unhandled exception but still exit 0. */
@@ -76,7 +87,13 @@ function checkSelector(name: string, value: string | undefined) {
 }
 
 export function selectionArgs(o: GraphSelection): string[] {
-  for (const [name, value] of [["from", o.from], ["to", o.to], ["frontier", o.frontier], ["exclude", o.exclude]] as const) checkSelector(name, value);
+  for (const [name, value] of [
+    ["from", o.from],
+    ["to", o.to],
+    ["frontier", o.frontier],
+    ["exclude", o.exclude],
+  ] as const)
+    checkSelector(name, value);
   if (o.depth !== undefined && (!Number.isInteger(o.depth) || o.depth < 0)) throw new Error("depth must be a non-negative integer");
   const args: string[] = [];
   if (o.from) args.push("--from", o.from);
@@ -106,12 +123,19 @@ export function parseQueryOutput(output: string): { kind: "nodes" | "paths"; cou
   const header = lines.findIndex((line) => /^\d+ (node|path)\(s\):/.test(line.trim()));
   if (header < 0) throw new Error(`Unexpected altool graph query output:\n${output.slice(-2000)}`);
   const [, count, kind] = /^(\d+) (node|path)\(s\):/.exec(lines[header].trim())!;
-  const items = lines.slice(header + 1).filter((line) => /^\s+\S/.test(line)).map((line) => line.trim());
+  const items = lines
+    .slice(header + 1)
+    .filter((line) => /^\s+\S/.test(line))
+    .map((line) => line.trim());
   return { kind: kind === "node" ? "nodes" : "paths", count: Number(count), items };
 }
 
 /** Builds (or reuses) the stitched cross-app graph of the selected projects. */
-export async function ensureGraph(repo: RepoModel, projects: AlProject[], o: { force?: boolean; log?: Logger; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<GraphFile> {
+export async function ensureGraph(
+  repo: RepoModel,
+  projects: AlProject[],
+  o: { force?: boolean; log?: Logger; timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<GraphFile> {
   const dir = workDir(repo, "graph", selectionKey(projects));
   const file = join(dir, "graph.jsonl");
   const metaFile = join(dir, "graph.meta.json");
@@ -128,7 +152,13 @@ export async function ensureGraph(repo: RepoModel, projects: AlProject[], o: { f
   const failure = graphFailure(r.output, r.exitCode) ?? (existsSync(file) ? undefined : "altool did not write the graph file");
   if (failure) throw new Error(`Graph extraction failed: ${failure}`);
   const stitched = /Stitched (\d+) node\(s\), (\d+) edge\(s\)/.exec(r.output);
-  const meta = { fingerprint, projects: names, nodes: stitched ? Number(stitched[1]) : undefined, edges: stitched ? Number(stitched[2]) : undefined, builtAt: new Date().toISOString() };
+  const meta = {
+    fingerprint,
+    projects: names,
+    nodes: stitched ? Number(stitched[1]) : undefined,
+    edges: stitched ? Number(stitched[2]) : undefined,
+    builtAt: new Date().toISOString(),
+  };
   writeFileSync(metaFile, JSON.stringify(meta, null, 2));
   return { file, rebuilt: true, projects: names, nodes: meta.nodes, edges: meta.edges };
 }

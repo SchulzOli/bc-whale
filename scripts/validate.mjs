@@ -1,13 +1,21 @@
-import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, posix, relative, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 
 const read = (file) => JSON.parse(readFileSync(file, "utf8"));
-const requireValue = (condition, message) => { if (!condition) throw new Error(message); };
+const requireValue = (condition, message) => {
+  if (!condition) throw new Error(message);
+};
 const text = (value) => typeof value === "string" && value.trim().length > 0;
 const isAbsolute = (value) => posix.isAbsolute(value) || win32.isAbsolute(value);
-const https = (value) => { try { return new URL(value).protocol === "https:"; } catch { return false; } };
+const https = (value) => {
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+};
 const identifier = /^[a-z][a-z0-9-]*$/;
 const version = /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/;
 const pluginSchema = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
@@ -38,8 +46,28 @@ const enums = {
   auth: ["none", "host-oauth", "host-credentials", "api-key-env", "azure-cli"],
 };
 const sections = ["oli-tech"];
-const fields = new Set(["id", "kind", "section", "category", "status", "owner", "source", "path", "description", "documentation",
-  "access", "auth", "prerequisites", "inputs", "setup", "mcp", "update", "verify", "gaps", "detect"]);
+const fields = new Set([
+  "id",
+  "kind",
+  "section",
+  "category",
+  "status",
+  "owner",
+  "source",
+  "path",
+  "description",
+  "documentation",
+  "access",
+  "auth",
+  "prerequisites",
+  "inputs",
+  "setup",
+  "mcp",
+  "update",
+  "verify",
+  "gaps",
+  "detect",
+]);
 const commandList = (value) => Array.isArray(value) && value.length > 0 && value.every(text);
 // whale executes setup/update commands: only single-package installs through known package managers.
 // Keep in sync with packages/whale/src/commands.ts.
@@ -56,7 +84,10 @@ const executable = (value) => value === undefined || value.every((command) => al
 function validateStep(entry, name) {
   const step = entry[name];
   requireValue(step && typeof step === "object", `${entry.id}: missing ${name}`);
-  requireValue(Object.keys(step).every((key) => ["commands", "description"].includes(key)), `${entry.id}: unknown ${name} field`);
+  requireValue(
+    Object.keys(step).every((key) => ["commands", "description"].includes(key)),
+    `${entry.id}: unknown ${name} field`,
+  );
   requireValue(commandList(step.commands) || text(step.description), `${entry.id}: ${name} needs commands or description`);
   if (name === "update") requireValue(executable(step.commands), `${entry.id}: update commands must be allowed package-manager installs`);
 }
@@ -64,16 +95,26 @@ function validateStep(entry, name) {
 function validateConnection(entry) {
   if (entry.setup !== undefined) {
     requireValue(["copilot-plugin", "command", "mcp-local", "manual"].includes(entry.setup.method), `${entry.id}: invalid setup method`);
-    if (entry.setup.method === "command") requireValue(commandList(entry.setup.commands) && (entry.detect?.command || entry.detect?.vscodeExtension), `${entry.id}: command setup needs commands and detect.command or detect.vscodeExtension`);
+    if (entry.setup.method === "command")
+      requireValue(
+        commandList(entry.setup.commands) && (entry.detect?.command || entry.detect?.vscodeExtension),
+        `${entry.id}: command setup needs commands and detect.command or detect.vscodeExtension`,
+      );
     requireValue(commandList(entry.setup.commands) || text(entry.setup.note), `${entry.id}: setup needs commands or note`);
     requireValue(executable(entry.setup.commands), `${entry.id}: setup commands must be allowed package-manager installs`);
   }
   if (entry.mcp !== undefined) {
     const { mcp } = entry;
-    requireValue(Object.keys(mcp).every((key) => ["type", "command", "args", "url"].includes(key)), `${entry.id}: unknown mcp field (credentials and headers are not allowed)`);
+    requireValue(
+      Object.keys(mcp).every((key) => ["type", "command", "args", "url"].includes(key)),
+      `${entry.id}: unknown mcp field (credentials and headers are not allowed)`,
+    );
     if (mcp.type === "stdio") {
       requireValue(text(mcp.command) && !isAbsolute(mcp.command), `${entry.id}: stdio MCP needs a portable command`);
-      requireValue((mcp.args ?? []).every((argument) => text(argument) && !isAbsolute(argument)), `${entry.id}: machine-specific MCP argument`);
+      requireValue(
+        (mcp.args ?? []).every((argument) => text(argument) && !isAbsolute(argument)),
+        `${entry.id}: machine-specific MCP argument`,
+      );
     } else {
       requireValue(mcp.type === "http" && https(mcp.url), `${entry.id}: MCP must be stdio or HTTPS http`);
     }
@@ -85,8 +126,14 @@ function validateConnection(entry) {
   requireValue(entry.setup !== undefined || entry.mcp !== undefined, `${entry.id}: missing setup or mcp`);
   if (entry.detect !== undefined) {
     const { detect } = entry;
-    requireValue(Object.keys(detect).every((key) => ["command", "mcpArgs", "vscodeExtension"].includes(key)), `${entry.id}: unknown detect field`);
-    requireValue(detect.vscodeExtension === undefined || /^[a-z0-9][\w-]*\.[a-z0-9][\w-]*$/i.test(detect.vscodeExtension), `${entry.id}: detect.vscodeExtension must be <publisher>.<name>`);
+    requireValue(
+      Object.keys(detect).every((key) => ["command", "mcpArgs", "vscodeExtension"].includes(key)),
+      `${entry.id}: unknown detect field`,
+    );
+    requireValue(
+      detect.vscodeExtension === undefined || /^[a-z0-9][\w-]*\.[a-z0-9][\w-]*$/i.test(detect.vscodeExtension),
+      `${entry.id}: detect.vscodeExtension must be <publisher>.<name>`,
+    );
     // whale runs detect.command during status, so only a bare "<tool> --version" is allowed.
     requireValue(detect.command === undefined || /^[a-z][\w.-]* --version$/i.test(detect.command), `${entry.id}: detect.command must be "<tool> --version"`);
     requireValue(detect.mcpArgs === undefined || commandList(detect.mcpArgs), `${entry.id}: detect.mcpArgs must be a non-empty string list`);

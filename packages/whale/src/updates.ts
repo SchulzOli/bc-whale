@@ -24,8 +24,8 @@ export function upstreamOf(tool: Tool): Pick<UpdateInfo, "source" | "package"> {
   const mcp = tool.mcp;
   if (mcp?.type === "stdio" && (mcp.command === "npx" || mcp.command === "uvx")) {
     const args = mcp.args ?? [];
-    const flag = args.find((arg) => arg.startsWith("--package="))?.slice("--package=".length)
-      ?? args.find((arg) => arg.startsWith("--from="))?.slice("--from=".length);
+    const flag =
+      args.find((arg) => arg.startsWith("--package="))?.slice("--package=".length) ?? args.find((arg) => arg.startsWith("--from="))?.slice("--from=".length);
     const spec = flag ?? args.find((arg) => !arg.startsWith("-"));
     if (spec) return { source: mcp.command === "npx" ? "npm" : "pypi", package: stripVersion(spec) };
   }
@@ -41,7 +41,9 @@ async function lookup(id: string, upstream: Pick<UpdateInfo, "source" | "package
   const base: UpdateInfo = { id, ...upstream };
   try {
     if (upstream.source === "npm") {
-      const response = await fetcher(`https://registry.npmjs.org/${upstream.package!.replace("/", "%2F")}`, { headers: { accept: "application/vnd.npm.install-v1+json" } });
+      const response = await fetcher(`https://registry.npmjs.org/${upstream.package!.replace("/", "%2F")}`, {
+        headers: { accept: "application/vnd.npm.install-v1+json" },
+      });
       if (!response.ok) return { ...base, error: `npm ${response.status}` };
       const data = (await response.json()) as { "dist-tags"?: { latest?: string }; modified?: string };
       return { ...base, latest: data["dist-tags"]?.latest, publishedAt: data.modified, url: `https://www.npmjs.com/package/${upstream.package}` };
@@ -61,7 +63,12 @@ async function lookup(id: string, upstream: Pick<UpdateInfo, "source" | "package
       if (!response.ok) return { ...base, error: `vscode marketplace ${response.status}` };
       const data = (await response.json()) as { results?: { extensions?: { versions?: { version?: string; lastUpdated?: string }[] }[] }[] };
       const latest = data.results?.[0]?.extensions?.[0]?.versions?.[0];
-      return { ...base, latest: latest?.version, publishedAt: latest?.lastUpdated, url: `https://marketplace.visualstudio.com/items?itemName=${upstream.package}` };
+      return {
+        ...base,
+        latest: latest?.version,
+        publishedAt: latest?.lastUpdated,
+        url: `https://marketplace.visualstudio.com/items?itemName=${upstream.package}`,
+      };
     }
     if (upstream.source === "nuget") {
       const response = await fetcher(`https://api.nuget.org/v3-flatcontainer/${upstream.package!.toLowerCase()}/index.json`);
@@ -85,23 +92,28 @@ async function lookup(id: string, upstream: Pick<UpdateInfo, "source" | "package
 }
 
 /** Latest upstream release per tool; successful results are cached for 24 hours. */
-export async function checkUpdates(tools: Tool[], options: { fetch?: typeof fetch; now?: Date; stateFile?: string; refresh?: boolean } = {}): Promise<UpdateInfo[]> {
+export async function checkUpdates(
+  tools: Tool[],
+  options: { fetch?: typeof fetch; now?: Date; stateFile?: string; refresh?: boolean } = {},
+): Promise<UpdateInfo[]> {
   const fetcher = options.fetch ?? fetch;
   const now = options.now ?? new Date();
   const file = options.stateFile ?? stateFile();
   const state = readState(file);
   state.updates ??= {};
   let changed = false;
-  const results = await Promise.all(tools.map(async (tool) => {
-    const cached = state.updates![tool.id];
-    if (!options.refresh && cached && now.getTime() - Date.parse(cached.checkedAt) < DAY) return cached.info as UpdateInfo;
-    const info = await lookup(tool.id, upstreamOf(tool), fetcher);
-    if (!info.error) {
-      state.updates![tool.id] = { checkedAt: now.toISOString(), info };
-      changed = true;
-    }
-    return info;
-  }));
+  const results = await Promise.all(
+    tools.map(async (tool) => {
+      const cached = state.updates![tool.id];
+      if (!options.refresh && cached && now.getTime() - Date.parse(cached.checkedAt) < DAY) return cached.info as UpdateInfo;
+      const info = await lookup(tool.id, upstreamOf(tool), fetcher);
+      if (!info.error) {
+        state.updates![tool.id] = { checkedAt: now.toISOString(), info };
+        changed = true;
+      }
+      return info;
+    }),
+  );
   if (changed) writeState(file, state);
   return results;
 }
