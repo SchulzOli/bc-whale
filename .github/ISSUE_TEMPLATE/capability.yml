@@ -1,0 +1,22 @@
+name: Own capability
+description: Propose a feature for whale or bc-whale.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: gap
+    attributes:
+      label: The gap
+      description: What you cannot do today.
+    validations:
+      required: true
+  - type: textarea
+    id: existing
+    attributes:
+      label: Why no catalog tool covers it
+      description: Own tools wrap and fill gaps; they do not re-implement what an upstream tool does well.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal

@@ -111,7 +111,7 @@ npm ci --ignore-scripts
 npm run verify
 ```
 
-`build` regenerates the committed, self-contained `runtime/` folders of both packages;
+`lint` runs Biome; `build` regenerates the committed, self-contained `runtime/` folders of both packages;
 `validate` enforces the catalog contract; `test` checks the contract and launches
 the packaged MCP/CLI without `node_modules`. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
