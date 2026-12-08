@@ -1,5 +1,6 @@
 import { z } from "zod";
 import * as api from "./api.js";
+import { compactBuild } from "./build.js";
 import { projects, repo, target, timeoutMs, tool } from "./mcp-server.js";
 
 export function registerLifecycleTools() {
@@ -22,6 +23,7 @@ export function registerLifecycleTools() {
       copyToProjects: z.boolean().optional().describe("Also copy into each project's .alpackages for the VS Code AL extension"),
     },
     (a, log) => api.symbols({ ...a, log }),
+    { background: true },
   );
 
   tool(
@@ -37,7 +39,9 @@ export function registerLifecycleTools() {
       maxDiagnostics: z.number().int().nonnegative().optional().describe("Response preview limit (default 50); use bc_whale_diagnostics for all"),
       timeoutMs,
     },
-    (a, log) => api.compile({ ...a, includeDependencies: a.includeDependencies ?? true, maxDiagnostics: a.maxDiagnostics ?? 50, log }),
+    async (a, log, signal) =>
+      compactBuild(await api.compile({ ...a, includeDependencies: a.includeDependencies ?? true, maxDiagnostics: a.maxDiagnostics ?? 50, log, signal })),
+    { background: true },
   );
 
   tool(
@@ -51,7 +55,11 @@ export function registerLifecycleTools() {
       failOn: z.enum(["none", "error", "warning"]).optional(),
       timeoutMs,
     },
-    (a, log) => api.check({ ...a, maxDiagnostics: 50, log }),
+    async (a, log, signal) => {
+      const r = await api.check({ ...a, maxDiagnostics: 50, log, signal });
+      return r.build ? { ...r, build: compactBuild(r.build) } : r;
+    },
+    { background: true },
   );
 
   tool(
@@ -83,11 +91,12 @@ export function registerLifecycleTools() {
       timeoutMs,
     },
     (a, log) => api.deploy({ ...a, includeDependencies: a.includeDependencies ?? true, log }),
+    { background: true },
   );
 
   tool(
     "bc_whale_test",
-    "Fresh compile gate, then AL test discovery/execution under one total deadline (default 600000 ms). Compile errors start no tests. MCP cancellation terminates the local altool process tree; server sessions may require inspection. Never publishes; use cycle build,publish,test for changed source.",
+    "Compile gate (default incremental: skipped when sources and outputs are unchanged since the last successful check), then AL test discovery and execution, one runtests call per codeunit, under one total deadline (default 600000 ms). Results are written to .bc-whale/testresults/<app>.json after each codeunit. Compile errors start no tests. Runs as a background job: a status 'running' answer carries a jobId for bc_whale_job. Cancelling the job terminates the local altool process tree; server sessions may require inspection. Never publishes; use cycle build,publish,test for changed source.",
     {
       repo,
       projects,
@@ -96,14 +105,19 @@ export function registerLifecycleTools() {
       methods: z.array(z.string()).optional(),
       company: z.string().optional(),
       coverage: z.enum(["none", "procedure", "line", "all"]).optional(),
+      build: z
+        .enum(["incremental", "fresh", "skip"])
+        .optional()
+        .describe("Compile gate: incremental (default), fresh (always recompile) or skip (apps already built and published)"),
       timeoutMs: z.number().int().positive().optional().describe("Total deadline for build, discovery and all test apps; default 600000 ms"),
     },
     (a, log, signal) => api.test({ ...a, log, signal }),
+    { background: true },
   );
 
   tool(
     "bc_whale_cycle",
-    "Inner dev loop in one call: symbols (only if cache empty) -> build -> [deps] -> publish -> test. Stops at the first failing step. With projects set, only relevant test apps run.",
+    "Inner dev loop in one call: symbols (only if cache empty) -> build -> [deps] -> publish -> test. Stops at the first failing step. With projects set, only relevant test apps run. The test step reuses the build step instead of compiling again. Runs as a background job: a status 'running' answer carries a jobId for bc_whale_job.",
     {
       repo,
       projects,
@@ -120,7 +134,8 @@ export function registerLifecycleTools() {
       incremental: z.boolean().optional().describe("Use cached successful build checks; publish and tests are still executed"),
       timeoutMs,
     },
-    (a, log) => api.cycle({ ...a, log }),
+    (a, log, signal) => api.cycle({ ...a, log, signal }),
+    { background: true },
   );
 
   tool(
@@ -128,6 +143,7 @@ export function registerLifecycleTools() {
     "Install missing dependencies on the target: docker -> Microsoft apps + test toolkit from the container's artifact; cloud -> AppSource apps via admin API. Also publishes .app files placed in <repo>/.bc-whale/deps.",
     { repo, projects, target, testToolkit: z.boolean().optional(), apps: z.array(z.string()).optional().describe("Additional Microsoft app names") },
     (a, log) => api.deps({ ...a, log }),
+    { background: true },
   );
 
   tool(

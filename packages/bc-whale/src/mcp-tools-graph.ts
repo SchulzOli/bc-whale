@@ -35,6 +35,7 @@ export function registerGraphTools() {
       timeoutMs,
     },
     (a, log, signal) => api.graphBuild({ ...a, log, signal }),
+    { background: true },
   );
 
   tool(

@@ -55,6 +55,9 @@ const PARITY: Record<string, string[]> = {
   bc_whale_cloud_install_app: ["cloud install"],
 };
 
+/** MCP tools that deliberately have no CLI command: the CLI runs long operations in the foreground. */
+const MCP_ONLY = ["bc_whale_job"];
+
 /** CLI commands that deliberately have no MCP tool: interactive, long-running or host integration. */
 const CLI_ONLY = ["watch", "debug proxy", "container credential", "auth", "mcp register", "mcp serve", "almcp"];
 
@@ -71,7 +74,11 @@ test("every MCP tool has a CLI command and every CLI command is an MCP tool or d
   const commands = leaves(program);
   assert.equal(new Set(registeredTools).size, registeredTools.length, "tool names are unique");
   assert.equal(new Set(commands).size, commands.length, "command paths are unique");
-  assert.deepEqual([...registeredTools].sort(), Object.keys(PARITY).sort(), "add new MCP tools to PARITY together with their CLI command");
+  assert.deepEqual(
+    [...registeredTools].filter((t) => !MCP_ONLY.includes(t)).sort(),
+    Object.keys(PARITY).sort(),
+    "add new MCP tools to PARITY together with their CLI command",
+  );
   const mapped = Object.values(PARITY).flat();
   assert.deepEqual(
     mapped.filter((command) => !commands.includes(command)),

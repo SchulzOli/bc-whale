@@ -210,7 +210,7 @@ test("the packaged bc-whale runs CLI, MCP discovery and profiling workers withou
       }),
     );
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 45);
+    assert.equal(tools.length, 46);
     assert.ok(tools.some((entry) => entry.name === "bc_whale_graph_query"));
     assert.ok(tools.some((entry) => entry.name === "bc_whale_cycle"));
     const profile = join(directory, "sample.alcpuprofile");

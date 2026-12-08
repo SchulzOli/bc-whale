@@ -14,7 +14,7 @@ const parse = (response: { content: { text: string }[] }) => JSON.parse(response
 
 test("small results are returned as JSON and failures are flagged as errors", () => {
   assert.deepEqual(toolResponse("bc_whale_info", { succeeded: true, projects: 2 }), {
-    content: [{ type: "text", text: JSON.stringify({ succeeded: true, projects: 2 }, null, 2) }],
+    content: [{ type: "text", text: JSON.stringify({ succeeded: true, projects: 2 }) }],
     isError: false,
   });
   assert.equal(toolResponse("bc_whale_test", { succeeded: false }).isError, true);
@@ -44,7 +44,7 @@ test("a large successful build keeps as many diagnostics as fit and counts the r
   assert.deepEqual(preview.diagnostics, diagnostics.slice(0, preview.diagnostics.length), "the first diagnostics are kept in order");
   assert.equal(preview.omittedDiagnostics, 7 + diagnostics.length - preview.diagnostics.length);
   const oneMore = { ...preview, diagnostics: diagnostics.slice(0, preview.diagnostics.length + 1) };
-  assert.ok(JSON.stringify(oneMore, null, 2).length > MAX_TEXT, "no further diagnostic would fit");
+  assert.ok(JSON.stringify(oneMore).length > MAX_TEXT, "no further diagnostic would fit");
   assert.equal(toolResponse("bc_whale_build", { ...result, succeeded: false }).isError, true);
 });
 
@@ -62,7 +62,7 @@ test("a large build with a large diagnostic delta replaces the id lists by count
   assert.equal(preview.omittedDiagnostics, 0);
 });
 
-test("other oversized results become an explicit error that points at the archived report", () => {
+test("other oversized results point at the archived report and keep the real outcome", () => {
   const big = "z".repeat(MAX_TEXT);
   const cases = [
     { result: { id: "fix-1", reportFile: "a.json", big }, expected: { id: "fix-1", reportFile: "a.json" } },
@@ -72,12 +72,22 @@ test("other oversized results become an explicit error that points at the archiv
   ];
   for (const { result, expected } of cases) {
     const response = toolResponse("bc_whale_cycle", result);
-    assert.equal(response.isError, true);
+    assert.equal(response.isError, true, "an unknown outcome is not reported as success");
     const body = parse(response);
-    assert.equal(body.succeeded, false);
-    assert.match(body.error, /Response too large; read reportFile locally/);
+    assert.equal(body.succeeded, undefined);
+    assert.equal(body.responseTruncated, true);
+    assert.match(body.error, /Response too large/);
     assert.deepEqual({ id: body.id, runId: body.runId, reportFile: body.reportFile }, { id: undefined, runId: undefined, ...expected });
   }
   const build = toolResponse("bc_whale_build", { succeeded: true, reportFile: "e.json", diagnostics: [], omittedDiagnostics: 0, big });
-  assert.equal(build.isError, true, "a build that cannot be shortened by dropping diagnostics is still an explicit error");
+  assert.equal(build.isError, false, "a successful build that cannot be shortened stays successful");
+  assert.equal(parse(build).succeeded, true);
+  const tested = toolResponse("bc_whale_test", {
+    succeeded: true,
+    projects: [{ name: "Tests", resultFile: "testresults/Tests.json" }],
+    build: { runId: "run-4", reportFile: "diagnostics.json" },
+    big,
+  });
+  assert.equal(tested.isError, false, "passed tests are not reported as failed because the response is large");
+  assert.deepEqual(parse(tested).resultFiles, ["testresults/Tests.json"]);
 });

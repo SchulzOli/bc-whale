@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveAltool, runAltool } from "./altool.js";
 import { resolveAnalyzers } from "./analyzers.js";
@@ -168,10 +168,23 @@ export function writeWorkspace(repo: RepoModel, projects: AlProject[], name = "b
   return file;
 }
 
+/** A lock whose owner process no longer exists (e.g. an MCP server killed mid-build) would block all later builds. */
+export function removeStaleLock(lock: string) {
+  if (!existsSync(lock)) return;
+  const pid = Number(readFileSync(lock, "utf8").trim());
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  try {
+    process.kill(pid, 0);
+  } catch (e) {
+    if (e && typeof e === "object" && "code" in e && e.code === "ESRCH") rmSync(lock, { force: true });
+  }
+}
+
 export async function build(repo: RepoModel, cfg: EffectiveConfig, o: BuildOptions = {}): Promise<BuildResult> {
   const lock = join(workDir(repo), "build.lock");
   let fd: number;
   try {
+    removeStaleLock(lock);
     fd = openSync(lock, "wx");
   } catch (e) {
     if (e && typeof e === "object" && "code" in e && e.code === "EEXIST")
@@ -310,6 +323,38 @@ async function buildUnlocked(repo: RepoModel, cfg: EffectiveConfig, o: BuildOpti
   writeFileSync(latestFile, JSON.stringify({ ...result, diagnostics: [], scope }, null, 2));
   const visible = (o.includeInfo ?? true) ? diagnostics : diagnostics.filter((d) => d.severity === "Error" || d.severity === "Warning");
   return { ...result, diagnostics: visible.slice(0, max), omittedDiagnostics: diagnostics.length - Math.min(visible.length, max) };
+}
+
+/**
+ * MCP view of a build: drops what is only useful in the archived report (full compiler command,
+ * analyzer paths/hashes, duplicate source URIs) so diagnostics are not crowded out.
+ */
+export function compactBuild<T extends Partial<BuildResult>>(result: T) {
+  const { command: _command, resolvedAnalyzers, diagnostics, ...rest } = result;
+  return {
+    ...rest,
+    analyzers: resolvedAnalyzers?.map((a) => basename(a.path)),
+    diagnostics: diagnostics?.map(({ source, ...d }) => (source ? { ...d, source: { startLine: source.startLine, text: source.text } } : d)),
+  };
+}
+
+/** Short build gate status for embedding in test/cycle results; the full report stays in reportFile. */
+export function summarizeBuild(result: BuildResult, maxErrors = 10) {
+  const errors = result.diagnostics
+    .filter((d) => d.severity === "Error")
+    .slice(0, maxErrors)
+    .map((d) => ({ project: d.project, ruleId: d.ruleId, message: d.message, file: d.file, line: d.line, column: d.column }));
+  return {
+    succeeded: result.succeeded,
+    durationMs: result.durationMs,
+    runId: result.runId,
+    reportFile: result.reportFile,
+    timedOut: result.timedOut || undefined,
+    projects: result.projects.map(({ appFile: _appFile, ...p }) => p),
+    errors: errors.length ? errors : undefined,
+    output: result.succeeded ? undefined : result.output,
+    hint: result.succeeded ? undefined : "Use bc_whale_diagnostics with the runId for all diagnostics.",
+  };
 }
 
 export function readDiagnostics(

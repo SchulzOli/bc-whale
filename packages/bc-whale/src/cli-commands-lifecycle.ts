@@ -180,13 +180,14 @@ export function registerLifecycleCommands() {
 
   program
     .command("test")
-    .description("fresh compile gate, then tests under one total deadline; never publishes")
+    .description("compile gate (incremental by default), then tests per codeunit under one total deadline; never publishes")
     .addOption(projectsOpt())
     .addOption(targetOpt())
     .option("-c, --codeunits <list>", "codeunit ids or names, wildcards allowed", list)
     .option("-m, --methods <list>", "test method names, wildcards allowed", list)
     .option("--company <name>", "company to run in")
     .addOption(new Option("--coverage <kind>").choices(["none", "procedure", "line", "all"]))
+    .addOption(new Option("--build <mode>", "compile gate: incremental (default), fresh or skip").choices(["incremental", "fresh", "skip"]))
     .option("--timeout-ms <n>", "total deadline for build, discovery and all test apps (default 600000)", positive)
     .action(async (o) => {
       const controller = new AbortController();
@@ -203,6 +204,7 @@ export function registerLifecycleCommands() {
               methods: o.methods,
               company: o.company,
               coverage: o.coverage,
+              build: o.build,
               timeoutMs: o.timeoutMs,
               signal: controller.signal,
             }),

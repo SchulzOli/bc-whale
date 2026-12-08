@@ -274,18 +274,35 @@ Retain the original regression test and report the exact sources, test names/cou
 
 ### Bounded test execution and cancellation
 
-`bc-whale test` / `bc_whale_test` now require a **fresh successful compile** of the
+`bc-whale test` / `bc_whale_test` require a **successful compile gate** for the
 selected test apps and their in-repo dependencies before resolving the target
-or starting discovery. Compiler errors return `phase: build`, structured
-diagnostics and the build report; no tests are started. This preflight uses
-`failOn: error` so warnings remain visible but do not prevent runtime tests.
-It does not download symbols implicitly: run `symbols` separately when needed.
+or starting discovery. The gate is `incremental` by default: when sources,
+configuration, symbols and built apps are unchanged since the last successful
+check, the compile is skipped. Use `build: fresh` (`--build fresh`) to always
+recompile, or `build: skip` when the apps were just built and published.
+Compiler errors return `phase: build`, a short build summary (first errors,
+`runId`, `reportFile`) and no tests are started; read all diagnostics with
+`diagnostics`. This preflight uses `failOn: error` so warnings do not prevent
+runtime tests. It does not download symbols implicitly.
 
 Compilation **does not publish**. Tests still execute the version installed on
-the server. For source corrections use `cycle --steps build,publish,test`.
-The explicit test preflight also runs when tests are reached through cycle or
-bugfix verification; the strict upgrade validator separately prepares both
-versions and tests its archived package set.
+the server. For source corrections use `cycle --steps build,publish,test`;
+its test step reuses the build step instead of compiling a second time.
+
+Tests run **one `runtests` call per codeunit** (one call in total with coverage).
+`.bc-whale/testresults/<app>.json` is rewritten atomically after each codeunit
+(`complete: false` until the app finished), so a timeout keeps the finished
+codeunits. A failing codeunit does not stop the remaining codeunits of the app.
+
+### Long-running MCP tools (background jobs)
+
+MCP clients cancel requests after a fixed timeout. Long tools (`symbols`,
+`build`, `check`, `publish`, `test`, `cycle`, `deps`, `validate`, `fix_start`,
+`fix_verify`, `graph_build`) therefore run as background jobs. A call waits up to
+`waitMs` (default 45000, env `BC_WHALE_MCP_WAIT_MS`); if the job is still
+running it answers `{status: "running", jobId}`. Call `bc_whale_job` with the
+`jobId` (and optional `waitMs`) until it returns the final result; `cancel: true`
+stops the job. Jobs live in the MCP server process and are lost on restart.
 
 For `test`, `timeoutMs` / `--timeout-ms` is **one total deadline** (default
 600000 ms) covering preflight compilation, discovery and all selected test apps,

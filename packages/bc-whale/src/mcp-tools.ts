@@ -1,3 +1,4 @@
+import { registerJobTool } from "./mcp-server.js";
 import { registerCloudTools } from "./mcp-tools-cloud.js";
 import { registerContainerTools } from "./mcp-tools-containers.js";
 import { registerGraphTools } from "./mcp-tools-graph.js";
@@ -13,4 +14,5 @@ export function registerAllTools() {
   registerTargetTools();
   registerContainerTools();
   registerCloudTools();
+  registerJobTool();
 }
