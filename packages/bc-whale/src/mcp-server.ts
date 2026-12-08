@@ -31,7 +31,9 @@ export const waitMs = z
   .int()
   .positive()
   .optional()
-  .describe("Max time this call waits before answering status 'running' with a jobId (default 45000, capped at 50000 to stay below client request timeouts); the work continues in the background");
+  .describe(
+    "Max time this call waits before answering status 'running' with a jobId (default 45000, capped at 50000 to stay below client request timeouts); the work continues in the background",
+  );
 
 type Extra = { signal: AbortSignal; _meta?: { progressToken?: string | number }; sendNotification: (n: any) => Promise<void> };
 
