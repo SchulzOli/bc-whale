@@ -27,6 +27,7 @@ export function registerTroubleshootTools() {
       timeoutMs,
     },
     (a, log) => api.validateLifecycle({ ...a, log }),
+    { background: true },
   );
   tool(
     "bc_whale_analyzers",
@@ -46,6 +47,7 @@ export function registerTroubleshootTools() {
       methods: z.array(z.string()).optional(),
     },
     (a, log) => api.fixStart({ ...a, log }),
+    { background: true },
   );
   tool(
     "bc_whale_fix_verify",
@@ -55,6 +57,7 @@ export function registerTroubleshootTools() {
       id: z.string().uuid(),
     },
     (a, log) => api.fixVerify({ ...a, log }),
+    { background: true },
   );
   tool(
     "bc_whale_debug_register",

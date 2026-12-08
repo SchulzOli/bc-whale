@@ -56,7 +56,8 @@ if (['workspace','listtests','runtests'].includes(cmd)) {
  if(cmd==='listtests') {
   if(mode==='discovery-hang') { setInterval(()=>{},1000); await new Promise(()=>{}); }
   if(mode==='shared-budget') await new Promise(r=>setTimeout(r,1100));
-  console.log(JSON.stringify({codeunits:[{id:50100,name:'Probe',methods:[{name:'Run'}]}]})); process.exit(0);
+  const second=mode==='two-codeunits'?[{id:50101,name:'Second',methods:[{name:'Run'}]}]:[];
+  console.log(JSON.stringify({codeunits:[{id:50100,name:'Probe',methods:[{name:'Run'}]},...second]})); process.exit(0);
  }
  if(cmd==='runtests') {
   fs.writeFileSync(process.env.TEST_PID,String(process.pid));
@@ -289,6 +290,64 @@ it("real MCP cancellation terminates the owned running test process", { timeout:
   } finally {
     controller.abort();
     await running;
+    await client.close();
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+it("unchanged sources skip the compile gate and each codeunit runs and is recorded separately", { timeout: 30000 }, async () => {
+  const f = fixture("two-codeunits");
+  // Keep fixture bookkeeping out of the fingerprinted repo files.
+  mkdirSync(join(f.root, ".bc-whale"), { recursive: true });
+  f.env.TEST_AUDIT = join(f.root, ".bc-whale", "audit");
+  f.env.TEST_PID = join(f.root, ".bc-whale", "pid");
+  try {
+    const runCli = async () => {
+      const result = await exec(process.execPath, [join(dist, "cli.js"), "-r", f.root, "test", "-t", "fake", "--timeout-ms", "10000"], {
+        env: f.env,
+        timeoutMs: 15000,
+      });
+      assert.equal(result.exitCode, 0, result.output);
+      return JSON.parse(result.stdout);
+    };
+    const first = await runCli();
+    assert.equal(first.build.succeeded, true);
+    assert.equal(first.projects[0].passed, 2);
+    assert.equal(f.audit(), "workspace\nlisttests\nruntests\nruntests\n");
+    const report = JSON.parse(readFileSync(first.projects[0].resultFile, "utf8"));
+    assert.equal(report.complete, true);
+    assert.deepEqual(
+      report.runs.map((r: { codeunits: string }) => r.codeunits),
+      ["50100", "50101"],
+    );
+    const second = await runCli();
+    assert.match(second.build.skipped, /unchanged/);
+    assert.equal(second.projects[0].passed, 2);
+    assert.equal(f.audit(), "workspace\nlisttests\nruntests\nruntests\nlisttests\nruntests\nruntests\n");
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+it("MCP answers long tools with a job id and bc_whale_job returns the final result", { timeout: 30000 }, async () => {
+  const f = fixture("pass");
+  const client = new Client({ name: "job-test", version: "1" });
+  try {
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(dist, "mcp.js")], env: f.env, stderr: "pipe" }));
+    const started = await client.callTool({ name: "bc_whale_test", arguments: { repo: f.root, target: "fake", timeoutMs: 15000, waitMs: 1 } });
+    assert.ok(Array.isArray(started.content) && started.content[0].type === "text");
+    const job = JSON.parse(started.content[0].text);
+    assert.equal(job.status, "running");
+    assert.equal(started.isError, false);
+    const finished = await client.callTool({ name: "bc_whale_job", arguments: { jobId: job.jobId, waitMs: 15000 } });
+    assert.ok(Array.isArray(finished.content) && finished.content[0].type === "text");
+    const data = JSON.parse(finished.content[0].text);
+    assert.equal(finished.isError, false, finished.content[0].text);
+    assert.equal(data.jobId, job.jobId);
+    assert.equal(data.succeeded, true);
+    assert.equal(data.projects[0].passed, 1);
+    assert.equal(data.build.diagnostics, undefined, "the test response embeds a build summary, not the full build");
+  } finally {
     await client.close();
     rmSync(f.root, { recursive: true, force: true });
   }

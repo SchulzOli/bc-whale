@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runAltool } from "./altool.js";
 import { workDir } from "./config.js";
@@ -258,24 +258,11 @@ export async function runTests(repo: RepoModel, connection: Connection, o: TestO
       result.succeeded = false;
       break;
     }
-    // No method filter -> empty list runs all methods of the codeunit (incl. data-driven variants).
-    if (!o.methods?.length) for (const g of groups) g.testMethods = [];
-    const groupsFile = join(resultsDir, `${p.app.id}.groups.json`);
-    writeFileSync(groupsFile, JSON.stringify(groups, null, 2));
-    const args = ["runtests", "--testgroups", groupsFile, ...connection.args];
     const company = o.company ?? connection.company;
-    if (company) args.push("--company", company);
-    if (o.coverage && o.coverage !== "none")
-      args.push(
-        "--coverage",
-        o.coverage,
-        "--coverage-output",
-        workDir(repo, "coverage", p.app.id),
-        "--coverage-format",
-        "cobertura",
-        "--coverage-source-root",
-        p.path,
-      );
+    const coverage = o.coverage && o.coverage !== "none";
+    // One runtests call per codeunit, so results appear incrementally and a timeout keeps finished codeunits.
+    // Coverage needs a single run because altool overwrites the coverage output per call.
+    const batches: { codeunitId: unknown; testMethods: string[] }[][] = coverage ? [groups] : groups.map((g: any) => [g]);
     log(`Running ${methodCount} test method(s) in ${groups.length} codeunit(s) of ${p.app.name}`);
     if (budget.timedOut() || budget.cancelled()) {
       result.succeeded = false;
@@ -283,17 +270,88 @@ export async function runTests(repo: RepoModel, connection: Connection, o: TestO
       break;
     }
     result.phase = "test";
-    const r = await runAltool<unknown>(args, { log, env: connection.env, timeoutMs: budget.remaining(), signal: o.signal });
     const resultFile = join(resultsDir, `${p.app.name}.json`);
-    writeFileSync(resultFile, r.json ? JSON.stringify(r.json, null, 2) : r.output);
-    let parseError: string | undefined;
-    let s = { passed: 0, failed: 0, skipped: 0, failures: [] as TestFailure[] };
-    try {
-      s = summarizeTestJson(r.json);
-    } catch (e) {
-      parseError = e instanceof Error ? e.message : String(e);
+    const report = { app: p.app.name, target: connection.summary, complete: false, updatedAt: "", runs: [] as unknown[] };
+    const saveReport = () => {
+      report.updatedAt = new Date().toISOString();
+      const temporary = `${resultFile}.${process.pid}.tmp`;
+      writeFileSync(temporary, JSON.stringify(report, null, 2));
+      renameSync(temporary, resultFile);
+    };
+    saveReport();
+    const s = { passed: 0, failed: 0, skipped: 0, failures: [] as TestFailure[] };
+    let ok = true;
+    let stop: { timedOut?: boolean; cancelled?: boolean; terminationError?: string; exitCode: number } | undefined;
+    let message: string | undefined;
+    let lastExit = 0;
+    for (const batch of batches) {
+      if (budget.timedOut() || budget.cancelled()) {
+        stop = { timedOut: budget.timedOut(), cancelled: budget.cancelled(), exitCode: -1 };
+        message = "Test run cancelled or deadline exceeded; remaining codeunits were not started.";
+        ok = false;
+        break;
+      }
+      const expected = batch.reduce((n, g) => n + g.testMethods.length, 0);
+      const ids = batch.map((g) => g.codeunitId).join(",");
+      // No method filter -> empty list runs all methods of the codeunit (incl. data-driven variants).
+      const runGroups = o.methods?.length ? batch : batch.map((g) => ({ ...g, testMethods: [] }));
+      const groupsFile = join(resultsDir, `${p.app.id}.groups.json`);
+      writeFileSync(groupsFile, JSON.stringify(runGroups, null, 2));
+      const args = ["runtests", "--testgroups", groupsFile, ...connection.args];
+      if (company) args.push("--company", company);
+      if (coverage)
+        args.push(
+          "--coverage",
+          o.coverage as string,
+          "--coverage-output",
+          workDir(repo, "coverage", p.app.id),
+          "--coverage-format",
+          "cobertura",
+          "--coverage-source-root",
+          p.path,
+        );
+      if (batches.length > 1) log(`Codeunit ${ids}: running ${expected} method(s)`);
+      const r = await runAltool<unknown>(args, { log, env: connection.env, timeoutMs: budget.remaining(), signal: o.signal });
+      lastExit = r.exitCode;
+      report.runs.push({
+        codeunits: ids,
+        exitCode: r.exitCode,
+        timedOut: r.timedOut || undefined,
+        cancelled: r.cancelled || undefined,
+        json: r.json,
+        output: r.json ? undefined : lastLines(r.output, 200),
+      });
+      saveReport();
+      let parseError: string | undefined;
+      let part = { passed: 0, failed: 0, skipped: 0, failures: [] as TestFailure[] };
+      try {
+        part = summarizeTestJson(r.json);
+      } catch (e) {
+        parseError = e instanceof Error ? e.message : String(e);
+      }
+      s.passed += part.passed;
+      s.failed += part.failed;
+      s.skipped += part.skipped;
+      s.failures.push(...part.failures);
+      const partOk = !r.timedOut && !r.cancelled && !parseError && testExecutionSucceeded(r.exitCode, r.json, part, expected);
+      if (batches.length > 1) log(`Codeunit ${ids}: ${part.passed} passed, ${part.failed} failed, ${part.skipped} skipped`);
+      if (!partOk) {
+        ok = false;
+        message ??=
+          parseError ??
+          (r.cancelled
+            ? "Test execution cancelled."
+            : r.timedOut
+              ? "Test execution timed out."
+              : `Failed, empty or incomplete test execution (codeunit ${ids}, exit ${r.exitCode}); expected at least ${expected} outcomes. ${lastLines(r.output)}`);
+      }
+      if (r.timedOut || r.cancelled) {
+        stop = r;
+        break;
+      }
     }
-    const ok = !r.timedOut && !r.cancelled && !parseError && testExecutionSucceeded(r.exitCode, r.json, s, methodCount);
+    report.complete = !stop;
+    saveReport();
     result.projects.push({
       name: p.app.name,
       codeunits: groups.length,
@@ -304,20 +362,14 @@ export async function runTests(repo: RepoModel, connection: Connection, o: TestO
       succeeded: ok,
       failures: s.failures.slice(0, 50),
       resultFile,
-      exitCode: r.exitCode,
-      timedOut: r.timedOut,
-      cancelled: r.cancelled,
-      terminationError: r.terminationError,
-      message: ok
-        ? undefined
-        : (parseError ??
-          (r.cancelled
-            ? "Test execution cancelled."
-            : r.timedOut
-              ? "Test execution timed out."
-              : `Failed, empty or incomplete test execution (exit ${r.exitCode}); expected at least ${methodCount} outcomes. ${lastLines(r.output)}`)),
+      exitCode: stop?.exitCode ?? lastExit,
+      timedOut: stop?.timedOut,
+      cancelled: stop?.cancelled,
+      terminationError: stop?.terminationError,
+      message: ok ? undefined : message,
     });
     if (!ok) result.succeeded = false;
+    const r = stop ?? { timedOut: false, cancelled: false, terminationError: undefined };
     if (r.timedOut || r.cancelled) {
       result.timedOut = r.timedOut;
       result.cancelled = r.cancelled;

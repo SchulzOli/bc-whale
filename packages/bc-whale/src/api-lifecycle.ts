@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { resolveAltool, runAltool } from "./altool.js";
 import { provisionAnalyzers, resolveAnalyzers } from "./analyzers.js";
 import { type Ctx, connectionFor, open } from "./api-context.js";
-import { type BuildOptions, build, type Diagnostic, readDiagnostics, writeWorkspace } from "./build.js";
+import { type BuildOptions, type BuildResult, build, type Diagnostic, readDiagnostics, summarizeBuild, writeWorkspace } from "./build.js";
 import { cloud } from "./cloud.js";
 import { workDir } from "./config.js";
 import { type PublishOptions, publish, runTests, type TestOptions } from "./deploy.js";
@@ -48,7 +48,7 @@ export async function deploy(ctx: Ctx & PublishOptions & { target?: string; with
   return depsResult ? { ...r, deps: depsResult } : r;
 }
 
-export async function test(ctx: Ctx & TestOptions & { target?: string }) {
+export async function test(ctx: Ctx & TestOptions & { target?: string; build?: "incremental" | "fresh" | "skip" }) {
   const budget = createTestBudget(ctx.timeoutMs, ctx.signal);
   const deadlineSignal = AbortSignal.timeout(budget.remaining());
   const signal = ctx.signal ? AbortSignal.any([ctx.signal, deadlineSignal]) : deadlineSignal;
@@ -56,23 +56,42 @@ export async function test(ctx: Ctx & TestOptions & { target?: string }) {
   const selected = selectProjects(repo, ctx.projects, { testsOnly: true });
   if (!selected.length) return { succeeded: false, phase: "build", message: "No test apps selected; nothing was run.", projects: [] };
   budget.remaining();
-  log("Test preflight: fresh compile of selected test apps and dependencies; no publish.");
-  const compiled = await build(repo, cfg, {
-    projects: selected.map((p) => p.app.id),
-    includeDependencies: true,
-    failOn: "error",
-    autoSymbols: false,
-    timeoutMs: budget.remaining(),
-    signal,
-    log,
-  });
-  if (!compiled.succeeded || budget.cancelled() || budget.timedOut()) {
+  const mode = ctx.build ?? "incremental";
+  let gate: ReturnType<typeof summarizeBuild> | { succeeded: boolean; skipped: string } | undefined;
+  if (mode === "skip") gate = { succeeded: true, skipped: "Compile gate skipped on request; tests run the installed server version." };
+  else {
+    const buildOptions = {
+      projects: selected.map((p) => p.app.id),
+      includeDependencies: true,
+      failOn: "error" as const,
+      autoSymbols: false,
+      timeoutMs: budget.remaining(),
+      signal,
+      log,
+    };
+    let checked: Awaited<ReturnType<typeof checkInputs>> | undefined;
+    if (mode === "incremental") {
+      log("Test preflight: incremental compile gate (unchanged sources reuse the last successful check); no publish.");
+      try {
+        checked = await checkInputs(repo, cfg, buildOptions);
+      } catch (e) {
+        log(`Incremental check unavailable (${e instanceof Error ? e.message : String(e)}); compiling fresh.`);
+      }
+    } else log("Test preflight: fresh compile of selected test apps and dependencies; no publish.");
+    if (checked && !checked.build) gate = { succeeded: checked.succeeded, skipped: "Sources unchanged since the last successful check; compile skipped." };
+    else {
+      const compiled = checked?.build ?? (await build(repo, cfg, buildOptions));
+      // Judge the compiled apps like a fresh build; an unstable check only means the result is not cached.
+      gate = summarizeBuild(compiled);
+    }
+  }
+  if (!gate.succeeded || budget.cancelled() || budget.timedOut()) {
     return {
       succeeded: false,
       phase: "build",
-      build: compiled,
+      build: gate,
       projects: [],
-      timedOut: compiled.timedOut || budget.timedOut(),
+      timedOut: ("timedOut" in gate && gate.timedOut) || budget.timedOut(),
       cancelled: budget.cancelled(),
       message:
         "Test preflight failed, cancelled or timed out. No tests or publish were started. Resolve diagnostics first; download missing symbols separately.",
@@ -83,8 +102,8 @@ export async function test(ctx: Ctx & TestOptions & { target?: string }) {
   const result = await runTests(repo, connection, { ...ctx, log, signal, deadlineAt: budget.deadline });
   return {
     ...result,
-    build: compiled,
-    deploymentNote: "Fresh compilation does not publish. Tests execute the installed server version; use cycle build,publish,test for source corrections.",
+    build: gate,
+    deploymentNote: "The compile gate does not publish. Tests execute the installed server version; use cycle build,publish,test for source corrections.",
   };
 }
 
@@ -175,6 +194,7 @@ export interface CycleOptions extends Ctx {
   schemaUpdateMode?: "Synchronize" | "ForceSync" | "Recreate";
   incremental?: boolean;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 /** The inner dev loop in one call: symbols -> build -> deps -> publish -> test. Stops at the first failing step. */
@@ -194,7 +214,8 @@ export async function cycle(o: CycleOptions) {
   }
   if (ok && steps.includes("build")) {
     const b = o.incremental ? await check(o) : await compile({ ...o, includeDependencies: true });
-    result.build = b;
+    const built = "build" in b ? b.build : "diagnostics" in b ? b : undefined;
+    result.build = built ? { ...b, build: undefined, ...summarizeBuild(built as BuildResult) } : b;
     ok = b.succeeded;
   }
   if (ok && steps.includes("deps")) {
@@ -208,7 +229,13 @@ export async function cycle(o: CycleOptions) {
     ok = p.succeeded;
   }
   if (ok && steps.includes("test")) {
-    const t = await test({ ...o, projects: testProjectsFor(o) });
+    // Skip a second compile gate when the build step already compiled every selected test app.
+    const tests = testProjectsFor(o);
+    const built = steps.includes("build")
+      ? new Set(selectProjects(open(o).repo, o.projects, { includeDependencies: true, includeDependents: o.incremental }).map((p) => p.app.id))
+      : new Set<string>();
+    const covered = (tests ?? selectProjects(open(o).repo, undefined, { testsOnly: true }).map((p) => p.app.id)).every((id) => built.has(id));
+    const t = await test({ ...o, projects: tests, build: covered ? "skip" : "incremental" });
     result.test = t;
     ok = t.succeeded;
   }

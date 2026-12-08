@@ -421,3 +421,20 @@ it("blocks stale competing baseline production outputs without deleting them or 
     f.cleanup();
   }
 });
+
+it("removes a build lock whose owning process is gone and keeps a live one", async () => {
+  const { removeStaleLock } = await import("./build.js");
+  const { existsSync } = await import("node:fs");
+  const dir = mkdtempSync(join(tmpdir(), "bc-whale-lock-"));
+  try {
+    const lock = join(dir, "build.lock");
+    writeFileSync(lock, String(process.pid));
+    removeStaleLock(lock);
+    assert.equal(existsSync(lock), true);
+    writeFileSync(lock, "2147483646");
+    removeStaleLock(lock);
+    assert.equal(existsSync(lock), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

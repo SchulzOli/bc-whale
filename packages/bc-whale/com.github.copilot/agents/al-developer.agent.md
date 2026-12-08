@@ -31,7 +31,7 @@ Other analyzers, including BusinessCentral.LinterCop, must be installed separate
    `bc_whale_analyzers` - resolve every configured analyzer; provision trusted local ALCops via `source` when needed.
 3. Edit AL code, then `bc_whale_check` with `projects` limited to what changed. It checks affected dependents too, and reuses only successful unchanged inputs/outputs. Use `force=true` for a full verification.
 4. Need a server? `bc_whale_target_list`. If none: `bc_whale_container_create` (`wait=false`) + `bc_whale_container_wait`, then `bc_whale_deps` with `testToolkit=true`.
-5. `bc_whale_cycle` with `incremental=true` (check -> publish -> test) or `bc_whale_publish` + `bc_whale_test` with `codeunits`/`methods` filters. A cached compile never replaces test execution.
+5. `bc_whale_cycle` with `incremental=true` (check -> publish -> test) or `bc_whale_publish` + `bc_whale_test` with `codeunits`/`methods` filters. A cached compile never replaces test execution. If a long tool answers `status: running` with a `jobId`, poll `bc_whale_job` with that `jobId`; do not start the tool again.
 6. On test failures: read `failures[].message` and `callStack`, fix, repeat step 5.
 7. Releases: `bc_whale_version` (bump, keeps in-repo dependency versions consistent).
 
