@@ -1,4 +1,4 @@
-import { exec } from "./exec.js";
+import { decodeClixml, exec } from "./exec.js";
 
 const BC_RESOURCE = "https://api.businesscentral.dynamics.com";
 const ADMIN_API = `${BC_RESOURCE}/admin/v2.24`;
@@ -35,14 +35,14 @@ export async function getAdminToken(o: TokenOptions = {}): Promise<string> {
   const args = ["account", "get-access-token", "--resource", BC_RESOURCE, "--query", "accessToken", "-o", "tsv"];
   if (tenant) args.push("--tenant", tenant);
   const encodedArgs = Buffer.from(JSON.stringify(args), "utf8").toString("base64");
-  const script = `$cliArgs = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encodedArgs}')) | ConvertFrom-Json; & az.cmd @cliArgs; exit $LASTEXITCODE`;
+  const script = `$ProgressPreference='SilentlyContinue'; $cliArgs = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encodedArgs}')) | ConvertFrom-Json; & az.cmd @cliArgs; exit $LASTEXITCODE`;
   const r = await (process.platform === "win32"
     ? exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { stream: false })
     : exec("az", args, { stream: false })
   ).catch((e) => ({ exitCode: -1, stdout: "", stderr: String(e) }));
   if (r.exitCode !== 0 || !r.stdout.trim()) {
     throw new Error(
-      `No admin token. Run 'az login${tenant ? ` --tenant ${tenant}` : ""}', or set BC_ACCESS_TOKEN / BC_WHALE_CLIENT_ID+BC_WHALE_CLIENT_SECRET. ${r.stderr.trim()}`,
+      `No admin token. Run 'az login${tenant ? ` --tenant ${tenant}` : ""}', or set BC_ACCESS_TOKEN / BC_WHALE_CLIENT_ID+BC_WHALE_CLIENT_SECRET. ${decodeClixml(r.stderr)}`.trim(),
     );
   }
   return r.stdout.trim();

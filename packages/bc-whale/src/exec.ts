@@ -201,3 +201,29 @@ export function displayCommand(command: string, args: string[]): string {
   const q = (s: string) => (/[\s"]/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s);
   return [command, ...args].map(q).join(" ");
 }
+
+/**
+ * Turn PowerShell CLIXML (stderr of a non-console powershell) into readable text: keep the error stream,
+ * drop progress records, decode _xHHHH_ escapes and XML entities. Plain text passes through unchanged.
+ */
+export function decodeClixml(text: string): string {
+  const start = text.indexOf("#< CLIXML");
+  if (start < 0) return text.trim();
+  const before = text.slice(0, start).trim();
+  const errors = [...text.slice(start).matchAll(/<S S="Error">([\s\S]*?)<\/S>/g)].map((m) =>
+    m[1]
+      .replace(/_x([0-9A-Fa-f]{4})_/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&amp;/g, "&"),
+  );
+  const message = errors
+    .join("")
+    .split(/\r?\n/)
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim())
+    .join("\n");
+  return [before, message].filter(Boolean).join("\n");
+}

@@ -4,7 +4,7 @@ import { release } from "node:os";
 import { join } from "node:path";
 import { USER_DIR } from "./config.js";
 import { downloadArtifacts, resolveArtifactUrl } from "./docker-artifacts.js";
-import { exec, type Logger, silentLogger } from "./exec.js";
+import { decodeClixml, exec, type Logger, silentLogger } from "./exec.js";
 import { encryptWithKey, generatePassword, protectSecret, unprotectSecret } from "./secrets.js";
 
 export const DEFAULT_IMAGE_REPO = "mcr.microsoft.com/businesscentral";
@@ -14,6 +14,8 @@ export interface ContainerInfo {
   status: string;
   running: boolean;
   healthy?: string;
+  /** Docker State.StartedAt of the current run (RFC 3339). */
+  startedAt?: string;
   ip?: string;
   image: string;
   bcVersion?: string;
@@ -50,6 +52,7 @@ export async function inspectContainer(name: string, signal?: AbortSignal): Prom
     status: raw.State?.Status,
     running: !!raw.State?.Running,
     healthy: raw.State?.Health?.Status,
+    startedAt: raw.State?.StartedAt && !String(raw.State.StartedAt).startsWith("0001-") ? raw.State.StartedAt : undefined,
     ip,
     image: raw.Config?.Image,
     bcVersion: labels.version ?? env.artifacturl?.match(/\/(\d+\.\d+\.\d+\.\d+)\//)?.[1],
@@ -220,22 +223,30 @@ export async function createContainer(o: CreateContainerOptions) {
   return { ...result, ready: true, ip: info.ip, webClient: `http://${info.ip}/BC/` };
 }
 
+/**
+ * Ready = the current run (logs since State.StartedAt, so lines of earlier runs never count) printed
+ * "Ready for connections!" and, when the image has a healthcheck, Docker reports it healthy.
+ */
+export function containerReady(lines: string[], health: string | undefined): boolean {
+  return lines.some((l) => l.includes("Ready for connections!")) && (health === undefined || health === "healthy");
+}
+
 export async function waitForContainer(name: string, o: { timeoutMinutes?: number; log?: Logger } = {}) {
   const log = o.log ?? silentLogger;
   const deadline = Date.now() + (o.timeoutMinutes ?? 60) * 60_000;
   let printed = 0;
   for (;;) {
-    const logs = await exec("docker", ["logs", name], { stream: false });
+    const info = await inspectContainer(name);
+    const logs = await exec("docker", ["logs", ...(info.startedAt ? ["--since", info.startedAt] : []), name], { stream: false });
     const lines = (logs.stdout + logs.stderr).split(/\r?\n/).filter((l) => l.trim());
     for (const l of lines.slice(printed)) log(`[${name}] ${l}`);
     printed = lines.length;
-    if (lines.some((l) => l.includes("Ready for connections!"))) return;
+    if (containerReady(lines, info.healthy)) return info;
     const fatal = lines.find((l) => /^ERROR|Initializing\.\.\. failed|Exception/i.test(l.trim()));
     const scriptError = lines.findIndex((l) => /^at .*C:\\Run\\\w+\.ps1: line \d+/i.test(l.trim()));
     if (scriptError > 0) throw new Error(`Container ${name} setup failed: ${lines.slice(Math.max(0, scriptError - 3), scriptError + 1).join(" | ")}`);
-    const info = await inspectContainer(name);
     if (!info.running) throw new Error(`Container ${name} stopped during setup. ${fatal ?? ""}`);
-    if (Date.now() > deadline) throw new Error(`Timeout waiting for container ${name} to become ready.`);
+    if (Date.now() > deadline) throw new Error(`Timeout waiting for container ${name} to become ready (health: ${info.healthy ?? "none"}).`);
     await new Promise((r) => setTimeout(r, 5000));
   }
 }
@@ -255,6 +266,16 @@ export async function containerLogs(name: string, tail = 200) {
   return (r.stdout + r.stderr).trim();
 }
 
+/** The message of a PowerShell error record: the lines before its (console-wrapped) position block "At C:\\...". */
+export function powershellErrorSummary(text: string): string {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const at = lines.findIndex((l) => /^At (line:\d|[A-Za-z]:\\|\S+\.ps1)/.test(l));
+  return (at > 0 ? lines.slice(0, at) : lines.slice(-5)).slice(0, 5).join(" | ");
+}
+
 /** Run a PowerShell script inside the container with the NAV/BC management cmdlets loaded. */
 export async function invokeInContainer(name: string, script: string, log: Logger = silentLogger) {
   const prelude =
@@ -266,6 +287,6 @@ export async function invokeInContainer(name: string, script: string, log: Logge
     log,
     stream: true,
   });
-  if (r.exitCode !== 0) throw new Error(`Script in container ${name} failed: ${(r.stderr || r.stdout).trim().split(/\r?\n/).slice(-5).join(" | ")}`);
+  if (r.exitCode !== 0) throw new Error(`Script in container ${name} failed: ${powershellErrorSummary(decodeClixml(r.stderr || r.stdout))}`);
   return r.stdout;
 }

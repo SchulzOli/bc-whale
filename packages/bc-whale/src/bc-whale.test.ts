@@ -138,6 +138,20 @@ describe("repo model", () => {
     const commonBefore = captureInputs(repo, cfg, "tool-v1");
     writeFileSync(join(root, "shared.js"), "shared control add-in resource");
     assert.equal(affectedProjects(repo, commonBefore, captureInputs(repo, cfg, "tool-v1")).length, 3);
+    // Files written by bc_whale_launch / debug_register and docs never reach the compiler.
+    const editorBefore = captureInputs(repo, cfg, "tool-v1");
+    mkdirSync(join(root, "Ext", ".vscode"), { recursive: true });
+    writeFileSync(join(root, "Ext", ".vscode", "launch.json"), '{"configurations":[]}');
+    mkdirSync(join(root, ".vscode"), { recursive: true });
+    writeFileSync(join(root, ".vscode", "mcp.json"), '{"servers":{}}');
+    mkdirSync(join(root, "docs"), { recursive: true });
+    writeFileSync(join(root, "docs", "notes.txt"), "design notes");
+    writeFileSync(join(root, "Ext", "README.md"), "# Ext");
+    const editorAfter = captureInputs(repo, cfg, "tool-v1");
+    assert.equal(editorAfter.shared, editorBefore.shared);
+    assert.deepEqual(affectedProjects(repo, editorBefore, editorAfter), []);
+    rmSync(join(root, "Ext", ".vscode", "launch.json"));
+    rmSync(join(root, "Ext", "README.md"));
   });
 
   it("does not mistake analyzerFolder for a built-in analyzer", () => {
@@ -227,6 +241,38 @@ describe("helpers", () => {
         assert.equal(config.servers["microsoft-graph-enterprise"].url, "https://mcp.svc.cloud.microsoft/enterprise");
       } finally {
         rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("registers for Claude Code in the project .mcp.json and the user ~/.claude.json, keeping other settings", () => {
+      const root = mkdtempSync(join(tmpdir(), "bc-whale-claude-"));
+      const configDir = mkdtempSync(join(tmpdir(), "bc-whale-claude-home-"));
+      const previous = process.env.CLAUDE_CONFIG_DIR;
+      process.env.CLAUDE_CONFIG_DIR = configDir;
+      try {
+        mkdirSync(join(root, ".git"));
+        app("App", root, "A", ids.base);
+        writeFileSync(join(configDir, ".claude.json"), JSON.stringify({ theme: "dark", mcpServers: { other: { type: "stdio", command: "x" } } }));
+        const result = registerMcp({ repo: root, hosts: ["claude-repo", "claude"], almcp: true });
+        // The repo root is resolved to its long path; compare the file names and the user config path.
+        assert.deepEqual(
+          result.written.map((w) => basename(w.file)),
+          [".mcp.json", ".claude.json"],
+        );
+        assert.equal(result.written[1].file, join(configDir, ".claude.json"));
+        const project = JSON.parse(readFileSync(join(root, ".mcp.json"), "utf8"));
+        assert.equal(project.mcpServers.bc_whale.type, "stdio");
+        assert.ok(project.mcpServers[`almcp-${basename(root)}`].args.includes("almcp"));
+        const user = JSON.parse(readFileSync(join(configDir, ".claude.json"), "utf8"));
+        assert.equal(user.theme, "dark");
+        assert.equal(user.mcpServers.other.command, "x");
+        assert.equal(user.mcpServers.bc_whale.type, "stdio");
+        assert.throws(() => registerMcp({ hosts: ["claude-repo"] }), /claude-repo host requires a repository path/);
+      } finally {
+        if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+        else process.env.CLAUDE_CONFIG_DIR = previous;
+        rmSync(root, { recursive: true, force: true });
+        rmSync(configDir, { recursive: true, force: true });
       }
     });
   });

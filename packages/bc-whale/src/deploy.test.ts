@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { installedVersionWarnings, publishPreflight } from "./deploy.js";
+import type { AlProject } from "./repo.js";
+
+const project = (id: string, name: string, version: string, application = "29.1.0.0") => ({ app: { id, name, version, application } }) as unknown as AlProject;
+const main = project("aaaaaaaa-0000-0000-0000-000000000001", "Main", "29.1.0.0");
+const tests = project("aaaaaaaa-0000-0000-0000-000000000002", "Main Tests", "29.1.0.0");
+
+test("an app needing a newer application than the target platform is blocked before publishing", () => {
+  const r = publishPreflight([main], new Set([main.app.id]), { bcVersion: "29.0.54011.55816" });
+  assert.equal(r.blockers.length, 1);
+  assert.match(r.blockers[0], /requires application 29\.1\.0\.0.*BC 29\.0\.54011\.55816/);
+  assert.deepEqual(publishPreflight([main], new Set([main.app.id]), { bcVersion: "29.1.57326.59467" }).blockers, []);
+});
+
+test("an installed newer dependency is skipped, an installed newer selected app is blocked", () => {
+  const installed = [{ AppId: main.app.id.toUpperCase(), Version: "29.1.769.0", IsInstalled: true }];
+  const onlyTests = publishPreflight([main, tests], new Set([tests.app.id]), { bcVersion: "29.1.57326.59467", installed });
+  assert.deepEqual(onlyTests, { blockers: [], skipped: [{ name: "Main", version: "29.1.0.0", installed: "29.1.769.0" }] });
+  const both = publishPreflight([main, tests], new Set([main.app.id, tests.app.id]), { installed });
+  assert.equal(both.blockers.length, 1);
+  assert.match(both.blockers[0], /Main 29\.1\.769\.0 is installed, newer than the built 29\.1\.0\.0/);
+  // Same or older installed versions, and uninstalled ones, are normal upgrades.
+  const older = [{ AppId: main.app.id, Version: "29.1.0.0", IsInstalled: true }];
+  assert.deepEqual(publishPreflight([main], new Set([main.app.id]), { installed: older }), { blockers: [], skipped: [] });
+  const notInstalled = [{ AppId: main.app.id, Version: "30.0.0.0", IsInstalled: false }];
+  assert.deepEqual(publishPreflight([main], new Set([main.app.id]), { installed: notInstalled }), { blockers: [], skipped: [] });
+});
+
+test("tests warn when the target runs another version of an in-repo app than the local source", () => {
+  const installed = [
+    { AppId: main.app.id, Version: "29.1.769.0", IsInstalled: true },
+    { AppId: tests.app.id, Version: "29.1.0.0", IsInstalled: true },
+  ];
+  assert.deepEqual(installedVersionWarnings([main, tests], installed), [
+    "Main: target runs 29.1.769.0, local source is 29.1.0.0. Tests exercise the installed version.",
+  ]);
+  assert.match(installedVersionWarnings([tests], [])[0], /not installed/);
+});

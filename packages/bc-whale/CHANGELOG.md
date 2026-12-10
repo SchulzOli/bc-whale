@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0
+
+- Register MCP servers for Claude Code: `--host claude` (user `~/.claude.json`, honours `CLAUDE_CONFIG_DIR`)
+  and `--host claude-repo` (the repo's `.mcp.json`), for `mcp register` and `debug register`.
+- `container wait` reads only the logs of the current container run and requires a healthy Docker healthcheck,
+  so a restarted container is no longer reported ready from an earlier run's log line.
+- A cancelled background job answers `status: "cancelled"` instead of the partial, failed-looking build result.
+- Incremental checks and bugfix baselines ignore files that never reach the compiler: `.vscode/launch.json`,
+  `.vscode/mcp.json`, Markdown, and the repo-level `.github`, `.vscode` and `docs` folders. Running
+  `launch` or `debug register` no longer invalidates a fix session.
+- Publish preflight on container targets: an app whose `application` is newer than the container's BC version
+  is blocked with a clear message; in-repo dependencies already installed in the same or a newer version are skipped;
+  a selected app with a newer installed version is blocked before altool runs.
+- `test` reports `versionWarnings` when the target runs another version of an in-repo app than the local source.
+- PowerShell errors from containers and `az` are decoded from CLIXML; container errors keep only the message.
+- `graph query` pages its items (`offset`, `limit`; MCP default 100, `count` stays the total).
+- MCP `codeunits` (test, cycle, fix, validate) accept numeric ids as well as strings.
+
 ## 0.3.2
 
 - Keep large MCP build responses within the response limit without reporting successful builds as failures.

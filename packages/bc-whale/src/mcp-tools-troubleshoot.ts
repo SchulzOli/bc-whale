@@ -1,6 +1,7 @@
 import { z } from "zod";
 import * as api from "./api.js";
-import { repo, target, timeoutMs, tool } from "./mcp-server.js";
+import { MCP_HOSTS } from "./api-hosts.js";
+import { codeunitIds, repo, target, timeoutMs, tool } from "./mcp-server.js";
 
 export function registerTroubleshootTools() {
   tool("bc_whale_doctor", "Check prerequisites: altool version, docker, az login, git, config location.", {}, () => api.doctor());
@@ -19,9 +20,9 @@ export function registerTroubleshootTools() {
         .min(1)
         .optional(),
       failOn: z.enum(["error", "warning"]).optional(),
-      seedCodeunits: z.array(z.string().min(1)).min(1),
+      seedCodeunits: codeunitIds.min(1),
       seedMethods: z.array(z.string().min(1)).min(1),
-      verifyCodeunits: z.array(z.string().min(1)).min(1),
+      verifyCodeunits: codeunitIds.min(1),
       verifyMethods: z.array(z.string().min(1)).min(1),
       authorizedDisposableTarget: z.boolean(),
       timeoutMs,
@@ -43,7 +44,7 @@ export function registerTroubleshootTools() {
       issue: z.string().min(1),
       projects: z.array(z.string()).min(1),
       target,
-      codeunits: z.array(z.string()).optional(),
+      codeunits: codeunitIds.optional(),
       methods: z.array(z.string()).optional(),
     },
     (a, log) => api.fixStart({ ...a, log }),
@@ -65,7 +66,7 @@ export function registerTroubleshootTools() {
     {
       repo,
       target: z.string(),
-      hosts: z.array(z.enum(["copilot", "vscode", "repo"])).optional(),
+      hosts: z.array(z.enum(MCP_HOSTS)).optional(),
       apiPort: z.number().int().positive().max(65535).optional(),
       allowProduction: z.boolean().optional(),
     },

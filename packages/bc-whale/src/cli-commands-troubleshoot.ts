@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { Option } from "commander";
 import * as api from "./api.js";
+import { MCP_HOSTS } from "./api-hosts.js";
 import { ctx, list, positive, program, projectsOpt, run, runProfile, targetOpt } from "./cli-program.js";
 import { mergeEnv } from "./exec.js";
 
@@ -25,7 +26,7 @@ export function registerTroubleshootCommands() {
   debug
     .command("register")
     .requiredOption("--target <name>", "explicit troubleshooting target")
-    .option("--host <hosts>", "copilot,vscode,repo", list)
+    .option("--host <hosts>", MCP_HOSTS.join(","), list)
     .option("--api-port <n>", "API/OData MCP port, not dev port", positive)
     .option("--allow-production", "explicitly permit production troubleshooting")
     .action((o) => run(() => api.registerTroubleshooting(ctx({ target: o.target, hosts: o.host, apiPort: o.apiPort, allowProduction: o.allowProduction }))));

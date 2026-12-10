@@ -6,11 +6,12 @@ import { type Ctx, connectionFor, open } from "./api-context.js";
 import { type BuildOptions, type BuildResult, build, type Diagnostic, readDiagnostics, summarizeBuild, writeWorkspace } from "./build.js";
 import { cloud } from "./cloud.js";
 import { workDir } from "./config.js";
-import { type PublishOptions, publish, runTests, type TestOptions } from "./deploy.js";
+import { installedVersionWarnings, type PublishOptions, publish, runTests, type TargetState, type TestOptions } from "./deploy.js";
 import * as dockerOps from "./docker.js";
 import { check as checkInputs } from "./loop.js";
 import { selectProjects } from "./repo.js";
 import { downloadSymbols, packageCacheDir } from "./symbols.js";
+import type { Connection } from "./targets.js";
 import { createTestBudget } from "./test-control.js";
 import { updateVersions, type VersionOptions, writeLaunchConfigs } from "./workspace.js";
 
@@ -44,8 +45,19 @@ export async function deploy(ctx: Ctx & PublishOptions & { target?: string; with
   const { repo, connection, log } = await connectionFor(ctx, ctx.target);
   const depsResult = ctx.withDeps ? await publishDepsFolder(ctx) : undefined;
   if (depsResult && !depsResult.succeeded) return { succeeded: false, target: connection.summary, apps: [], deps: depsResult };
-  const r = await publish(repo, connection, { ...ctx, log });
+  const r = await publish(repo, connection, { ...ctx, log, targetState: await targetState(connection, log) });
   return depsResult ? { ...r, deps: depsResult } : r;
+}
+
+/** BC version and app inventory of a local container target; undefined (no preflight) for other targets or on failure. */
+async function targetState(connection: Connection, log: (line: string) => void): Promise<TargetState | undefined> {
+  if (!connection.container) return undefined;
+  try {
+    return { bcVersion: connection.container.bcVersion, installed: await dockerOps.listInstalledApps(connection.container.name) };
+  } catch (e) {
+    log(`Preflight inventory unavailable (${e instanceof Error ? e.message : String(e)}); checking the BC version only.`);
+    return { bcVersion: connection.container.bcVersion };
+  }
 }
 
 export async function test(ctx: Ctx & TestOptions & { target?: string; build?: "incremental" | "fresh" | "skip" }) {
@@ -99,9 +111,22 @@ export async function test(ctx: Ctx & TestOptions & { target?: string; build?: "
   }
   budget.remaining();
   const { connection } = await connectionFor(ctx, ctx.target);
+  const state = await targetState(connection, log);
+  const versionWarnings = state?.installed
+    ? installedVersionWarnings(
+        selectProjects(
+          repo,
+          selected.map((p) => p.app.id),
+          { includeDependencies: true },
+        ),
+        state.installed,
+      )
+    : [];
+  for (const w of versionWarnings) log(`Warning: ${w}`);
   const result = await runTests(repo, connection, { ...ctx, log, signal, deadlineAt: budget.deadline });
   return {
     ...result,
+    ...(versionWarnings.length ? { versionWarnings } : {}),
     build: gate,
     deploymentNote: "The compile gate does not publish. Tests execute the installed server version; use cycle build,publish,test for source corrections.",
   };

@@ -9,6 +9,7 @@ import {
   type GraphQueryOptions,
   type GraphSelection,
   graphFailure,
+  pageItems,
   parseQueryOutput,
   queryArgs,
   selectionArgs,
@@ -28,7 +29,7 @@ export async function graphBuild(ctx: GraphCtx) {
   return ensureGraph(repo, projects, { force: ctx.force, log, timeoutMs: ctx.timeoutMs, signal: ctx.signal });
 }
 
-export async function graphQuery(ctx: GraphCtx & GraphQueryOptions) {
+export async function graphQuery(ctx: GraphCtx & GraphQueryOptions & { offset?: number; limit?: number }) {
   const { repo, log, projects } = graphProjects(ctx);
   const graph = await ensureGraph(repo, projects, { force: ctx.force, log, timeoutMs: ctx.timeoutMs, signal: ctx.signal });
   const args = queryArgs(graph.file, ctx);
@@ -37,7 +38,7 @@ export async function graphQuery(ctx: GraphCtx & GraphQueryOptions) {
   if (failure) throw new Error(`Graph query failed: ${failure}`);
   const result = parseQueryOutput(r.stdout || r.output);
   const note = ctx.paths && result.count === 0 ? "--paths is a capped sample; rerun without paths to confirm that the target is unreachable." : undefined;
-  return { graph, ...result, ...(note ? { note } : {}) };
+  return { graph, ...result, ...pageItems(result.items, ctx.offset, ctx.limit), ...(note ? { note } : {}) };
 }
 
 export async function graphExport(ctx: GraphCtx & GraphSelection & { format?: (typeof EXPORT_FORMATS)[number]; out?: string }) {

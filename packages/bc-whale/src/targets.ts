@@ -10,6 +10,8 @@ export interface Connection {
   launch: Record<string, unknown>;
   summary: string;
   company?: string;
+  /** Local container behind a docker target: enables publish/test preflight against its BC version and app inventory. */
+  container?: { name: string; bcVersion?: string };
 }
 
 export async function resolveConnection(target: Target, signal?: AbortSignal): Promise<Connection> {
@@ -84,6 +86,7 @@ export async function resolveConnection(target: Target, signal?: AbortSignal): P
         launch: { server: host, serverInstance: "BC", authentication: auth, environmentType: "OnPrem" },
         summary: `container ${info.name} (${host}, BC ${info.bcVersion ?? "?"} ${info.country ?? ""}, ${auth})`,
         company: target.company,
+        container: { name: info.name, bcVersion: info.bcVersion },
       };
     }
   }

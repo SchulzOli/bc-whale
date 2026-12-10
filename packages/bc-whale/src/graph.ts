@@ -130,6 +130,13 @@ export function parseQueryOutput(output: string): { kind: "nodes" | "paths"; cou
   return { kind: kind === "node" ? "nodes" : "paths", count: Number(count), items };
 }
 
+/** One page of query items; nextOffset is set while items remain. Without a limit, everything from offset on. */
+export function pageItems(items: string[], offset = 0, limit?: number) {
+  const page = items.slice(offset, limit === undefined ? undefined : offset + limit);
+  const next = offset + page.length;
+  return { items: page, offset, ...(next < items.length ? { nextOffset: next } : {}) };
+}
+
 /** Builds (or reuses) the stitched cross-app graph of the selected projects. */
 export async function ensureGraph(
   repo: RepoModel,

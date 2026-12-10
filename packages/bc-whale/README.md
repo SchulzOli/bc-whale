@@ -62,13 +62,15 @@ node dist\cli.js doctor           # checks altool, docker, az, git
 npm link                          # optional: puts 'bc-whale' on PATH
 ```
 
-Register the MCP servers for the agent (Copilot CLI / VS Code agent window):
+Register the MCP servers for the agent (Copilot CLI / VS Code agent window / Claude Code):
 
 ```powershell
 # bc-whale MCP + AL MCP for one repo into ~/.copilot/mcp-config.json
 node dist\cli.js mcp register --host copilot --almcp --repo C:\Repos\MyApp
 # VS Code user mcp.json, or the repo's .vscode/mcp.json
 node dist\cli.js mcp register --host vscode,repo --almcp --repo C:\Repos\MyApp
+# Claude Code: user scope (~/.claude.json, or $CLAUDE_CONFIG_DIR) or the repo's .mcp.json
+node dist\cli.js mcp register --host claude,claude-repo --almcp --repo C:\Repos\MyApp
 ```
 
 Restart the agent session afterwards. Existing entries with other names are not touched.
@@ -88,7 +90,7 @@ read-only; write and action access depends on the BC administrator's MCP configu
 signed-in user's permissions. Azure DevOps uses the remote endpoint for the specified organization
 and requires Microsoft Entra authentication plus Azure DevOps permissions. Microsoft Graph
 Enterprise is a preview remote server. Authentication is handled by the MCP host; bc-whale does not
-store credentials. The command supports `--host copilot,vscode,repo` for these servers as well.
+store credentials. The command supports `--host copilot,vscode,repo,claude,claude-repo` for these servers as well.
 
 ## Concepts
 
@@ -171,7 +173,7 @@ bc-whale almcp                                         # AL MCP server (stdio) f
 bc-whale analyzers status | prepare --source <folder>
 bc-whale fix start --issue <symptom> -p <apps> [-t target] [--codeunits ...] [--methods ...]
 bc-whale fix verify <baseline-id>
-bc-whale debug register --target <name> [--host copilot,repo] [--api-port 7047]
+bc-whale debug register --target <name> [--host copilot,repo,claude-repo] [--api-port 7047]
 bc-whale debug proxy --kind profile|snapshot --target <name> [--api-port 7047]
 bc-whale profile schedule --target <name> --session-id <NST-id> --authorized-session [--api-port 7048]
 bc-whale profile collect <capture-id> [--timeout-ms 180000]

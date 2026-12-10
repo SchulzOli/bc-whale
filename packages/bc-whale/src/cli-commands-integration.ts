@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { resolveAltool } from "./altool.js";
 import * as api from "./api.js";
+import { MCP_HOSTS } from "./api-hosts.js";
 import { ctx, list, program, run } from "./cli-program.js";
 
 export function registerIntegrationCommands() {
@@ -24,7 +25,7 @@ export function registerIntegrationCommands() {
   mcp
     .command("register")
     .description("register bc-whale and optionally official AL, Business Central, Azure DevOps or Microsoft Graph MCP servers")
-    .option("--host <hosts>", "copilot,vscode,repo", list)
+    .option("--host <hosts>", MCP_HOSTS.join(","), list)
     .option("--almcp", "also register the official AL MCP server for the repo")
     .option("--name <name>", "name of the AL MCP entry")
     .option("--business-central", "also register the Business Central online data MCP server")

@@ -41,7 +41,9 @@ export function registerGraphCommands() {
     .addOption(new Option("--scope <scope>").choices(["cloud", "onprem"]))
     .option("--paths", "enumerate concrete paths (capped sample)")
     .addOption(new Option("--max-paths <n>").argParser(positive))
-    .action((o) => run(() => api.graphQuery(ctx({ ...graphSel(o), scope: o.scope, paths: o.paths, maxPaths: o.maxPaths }))));
+    .addOption(new Option("--offset <n>", "first item to return").argParser((v) => (v === "0" ? 0 : positive(v))))
+    .addOption(new Option("--limit <n>", "items per page (default: all)").argParser(positive))
+    .action((o) => run(() => api.graphQuery(ctx({ ...graphSel(o), scope: o.scope, paths: o.paths, maxPaths: o.maxPaths, offset: o.offset, limit: o.limit }))));
   graphOptions(graph.command("export").description("export the graph or a subgraph as dgml, graphml or sarif"))
     .addOption(new Option("--format <format>").choices(["dgml", "graphml", "sarif"]))
     .option("-o, --out <file>", "output file")

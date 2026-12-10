@@ -77,3 +77,11 @@ test("the source fingerprint changes with AL sources and manifests only", () => 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("graph query items are paged with the total kept in count", async () => {
+  const { pageItems } = await import("./graph.js");
+  const items = ["a", "b", "c", "d", "e"];
+  assert.deepEqual(pageItems(items, 0, 2), { items: ["a", "b"], offset: 0, nextOffset: 2 });
+  assert.deepEqual(pageItems(items, 4, 2), { items: ["e"], offset: 4 });
+  assert.deepEqual(pageItems(items), { items, offset: 0 });
+});

@@ -46,8 +46,10 @@ export function registerGraphTools() {
       scope: z.enum(["cloud", "onprem"]).optional(),
       paths: z.boolean().optional().describe("Enumerate concrete paths (capped sample) instead of reachable nodes"),
       maxPaths: z.number().int().positive().optional(),
+      offset: z.number().int().min(0).optional().describe("First item to return; follow nextOffset"),
+      limit: z.number().int().positive().optional().describe("Items per page, default 100; count is always the total"),
     },
-    (a, log, signal) => api.graphQuery({ ...a, log, signal }),
+    (a, log, signal) => api.graphQuery({ ...a, limit: a.limit ?? 100, log, signal }),
   );
 
   tool(

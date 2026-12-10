@@ -6,12 +6,27 @@ import { editJsonFile, workDir } from "./config.js";
 import { loadRepo, type RepoModel } from "./repo.js";
 import { outputDir, packageCacheDir } from "./symbols.js";
 
-export type McpHost = "copilot" | "vscode" | "repo";
+/**
+ * Where MCP servers are registered: Copilot CLI, VS Code user settings, the repo's .vscode/mcp.json,
+ * Claude Code user scope (~/.claude.json) and the repo's Claude Code project file (.mcp.json).
+ */
+export const MCP_HOSTS = ["copilot", "vscode", "repo", "claude", "claude-repo"] as const;
+export type McpHost = (typeof MCP_HOSTS)[number];
 
 export function mcpFileFor(host: McpHost, repoRoot: string) {
   if (host === "copilot") return { file: join(process.env.COPILOT_HOME || join(homedir(), ".copilot"), "mcp-config.json"), key: "mcpServers" };
   if (host === "vscode") return { file: join(process.env.APPDATA ?? join(homedir(), ".config"), "Code", "User", "mcp.json"), key: "servers" };
+  if (host === "claude") return { file: join(process.env.CLAUDE_CONFIG_DIR || homedir(), ".claude.json"), key: "mcpServers" };
+  if (host === "claude-repo") return { file: join(repoRoot, ".mcp.json"), key: "mcpServers" };
   return { file: join(repoRoot, ".vscode", "mcp.json"), key: "servers" };
+}
+
+/** Repo-bound hosts need a repository path. */
+export const isRepoHost = (host: McpHost) => host === "repo" || host === "claude-repo";
+
+/** A stdio server entry in the host's format. */
+export function stdioEntry(host: McpHost, command: string, args: string[]) {
+  return host === "copilot" ? { type: "local", command, args, tools: ["*"] } : { type: "stdio", command, args };
 }
 
 /**
@@ -35,11 +50,11 @@ export function registerMcp(
     throw new Error("Azure DevOps organization must not be empty.");
   }
   for (const host of hosts) {
-    if (host === "repo" && !root) throw new Error("repo host requires a repository path");
+    if (isRepoHost(host) && !root) throw new Error(`${host} host requires a repository path`);
     const { file, key } = mcpFileFor(host, root ?? "");
     const servers: string[] = [];
     const node = process.execPath;
-    const entry = (args: string[]) => (host === "copilot" ? { type: "local", command: node, args, tools: ["*"] } : { type: "stdio", command: node, args });
+    const entry = (args: string[]) => stdioEntry(host, node, args);
     editJsonFile(file, [key, "bc_whale"], entry([MCP_JS]));
     servers.push("bc_whale");
     if (ctx.almcp && root) {

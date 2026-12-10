@@ -1,7 +1,7 @@
 import { z } from "zod";
 import * as api from "./api.js";
 import { compactBuild } from "./build.js";
-import { projects, repo, target, timeoutMs, tool } from "./mcp-server.js";
+import { codeunitIds, projects, repo, target, timeoutMs, tool } from "./mcp-server.js";
 
 export function registerLifecycleTools() {
   tool(
@@ -101,7 +101,7 @@ export function registerLifecycleTools() {
       repo,
       projects,
       target,
-      codeunits: z.array(z.string()).optional(),
+      codeunits: codeunitIds.optional(),
       methods: z.array(z.string()).optional(),
       company: z.string().optional(),
       coverage: z.enum(["none", "procedure", "line", "all"]).optional(),
@@ -126,7 +126,7 @@ export function registerLifecycleTools() {
         .array(z.enum(["symbols", "build", "deps", "publish", "test"]))
         .optional()
         .describe("Default: symbols, build, publish, test"),
-      codeunits: z.array(z.string()).optional(),
+      codeunits: codeunitIds.optional(),
       methods: z.array(z.string()).optional(),
       failOn: z.enum(["none", "error", "warning"]).optional(),
       forceSymbols: z.boolean().optional(),

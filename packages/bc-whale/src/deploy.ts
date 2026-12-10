@@ -1,9 +1,9 @@
 import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { runAltool } from "./altool.js";
+import { compareVersions, runAltool } from "./altool.js";
 import { workDir } from "./config.js";
 import { type Logger, silentLogger } from "./exec.js";
-import { appFileName, type RepoModel, selectProjects } from "./repo.js";
+import { type AlProject, appFileName, type RepoModel, selectProjects } from "./repo.js";
 import { lastLines, outputDir } from "./symbols.js";
 import type { Connection } from "./targets.js";
 import { createTestBudget } from "./test-control.js";
@@ -22,19 +22,79 @@ export interface PublishOptions {
   stopOnError?: boolean;
   log?: Logger;
   timeoutMs?: number;
+  /** Known target state; enables the preflight (see publishPreflight). */
+  targetState?: TargetState;
+}
+
+export interface TargetState {
+  bcVersion?: string;
+  installed?: { AppId: string; Version: string; IsInstalled: boolean }[];
+}
+
+export interface Preflight {
+  /** Problems that make the publish fail on the server; nothing is published. */
+  blockers: string[];
+  /** In-repo dependencies (not explicitly selected) already installed in the same or a newer version. */
+  skipped: { name: string; version: string; installed: string }[];
+}
+
+/**
+ * Check before publishing: an app whose app.json application is newer than the target platform cannot compile there,
+ * and a selected app with a newer version already installed is refused by the server. Dependencies that were only
+ * pulled in by the selection are skipped when the target already has them, instead of failing as a downgrade.
+ */
+export function publishPreflight(projects: AlProject[], explicit: Set<string>, state: TargetState): Preflight {
+  const blockers: string[] = [];
+  const skipped: Preflight["skipped"] = [];
+  for (const p of projects) {
+    if (state.bcVersion && p.app.application && compareVersions(p.app.application, state.bcVersion) > 0)
+      blockers.push(
+        `${p.app.name} requires application ${p.app.application}, but the target runs BC ${state.bcVersion}. Use a target with BC ${p.app.application} or newer.`,
+      );
+    const installed = state.installed?.find((a) => a.IsInstalled && a.AppId.toLowerCase() === p.app.id.toLowerCase());
+    if (!installed || compareVersions(installed.Version, p.app.version) <= 0) continue;
+    if (explicit.has(p.app.id))
+      blockers.push(
+        `${p.app.name} ${installed.Version} is installed, newer than the built ${p.app.version}. Bump the version (bc_whale_version) or uninstall the newer app first.`,
+      );
+    else skipped.push({ name: p.app.name, version: p.app.version, installed: installed.Version });
+  }
+  return { blockers, skipped };
+}
+
+/** In-repo apps whose installed target version differs from the local source: tests then exercise other code than was checked. */
+export function installedVersionWarnings(projects: AlProject[], installed: TargetState["installed"] = []): string[] {
+  const warnings: string[] = [];
+  for (const p of projects) {
+    const app = installed.find((a) => a.IsInstalled && a.AppId.toLowerCase() === p.app.id.toLowerCase());
+    if (!app) warnings.push(`${p.app.name} is not installed on the target; tests cannot use the local ${p.app.version}.`);
+    else if (compareVersions(app.Version, p.app.version) !== 0)
+      warnings.push(`${p.app.name}: target runs ${app.Version}, local source is ${p.app.version}. Tests exercise the installed version.`);
+  }
+  return warnings;
 }
 
 export interface PublishResult {
   succeeded: boolean;
   target: string;
   apps: { name: string; version: string; file?: string; succeeded: boolean; durationMs?: number; exitCode?: number; timedOut?: boolean; message?: string }[];
+  preflight?: Preflight;
 }
 
 export async function publish(repo: RepoModel, connection: Connection, o: PublishOptions = {}): Promise<PublishResult> {
   const log = o.log ?? silentLogger;
-  const projects = selectProjects(repo, o.projects, { includeDependencies: o.includeDependencies ?? true, appsOnly: o.includeTests === false });
+  let projects = selectProjects(repo, o.projects, { includeDependencies: o.includeDependencies ?? true, appsOnly: o.includeTests === false });
   const out = o.packageFolder ?? outputDir(repo);
   const result: PublishResult = { succeeded: true, target: connection.summary, apps: [] };
+  if (o.targetState) {
+    const explicit = new Set(selectProjects(repo, o.projects, { appsOnly: o.includeTests === false }).map((p) => p.app.id));
+    const preflight = publishPreflight(projects, explicit, o.targetState);
+    result.preflight = preflight;
+    if (preflight.blockers.length) return { ...result, succeeded: false };
+    const skip = new Set(preflight.skipped.map((s) => s.name));
+    for (const s of preflight.skipped) log(`Skipping ${s.name} ${s.version}: ${s.installed} already installed on the target.`);
+    projects = projects.filter((p) => !skip.has(p.app.name));
+  }
   for (const p of projects) {
     const file = join(out, appFileName(p.app));
     if (!existsSync(file)) {

@@ -147,7 +147,7 @@ export const containers = {
     }
     return r;
   },
-  wait: (name: string, log?: Logger) => dockerOps.waitForContainer(name, { log }).then(() => dockerOps.inspectContainer(name)),
+  wait: (name: string, log?: Logger) => dockerOps.waitForContainer(name, { log }),
   action: async (name: string, action: Parameters<typeof dockerOps.containerAction>[1]) => {
     const r = await dockerOps.containerAction(name, action);
     return action === "remove" ? { ...r, targetRemoved: forgetContainerTarget(name) } : r;

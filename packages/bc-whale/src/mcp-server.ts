@@ -5,7 +5,7 @@ import { effectiveWaitMs, getJob, type Job, jobSummary, listJobs, startJob, wait
 import { errorResponse, type ToolResponse, toolResponse } from "./mcp-response.js";
 
 export const server = new McpServer(
-  { name: "bc_whale", version: "0.3.2" },
+  { name: "bc_whale", version: "0.4.0" },
   {
     instructions: [
       "bc-whale covers the Business Central AL dev life cycle (multi-app repos) with altool only - never use BcContainerHelper.",
@@ -24,6 +24,8 @@ export const server = new McpServer(
 export const repo = z.string().optional().describe("Absolute path of the AL repository (or a folder inside it)");
 export const projects = z.array(z.string()).optional().describe("Project selection: app names, folders, app ids or wildcards. Default: all");
 export const target = z.string().optional().describe("Target name (see bc_whale_target_list). Default: defaultTarget");
+/** Codeunit ids or names (wildcards * allowed); numeric ids are accepted as numbers too. */
+export const codeunitIds = z.array(z.union([z.string().min(1), z.number().int().positive()]).transform(String));
 export const timeoutMs = z.number().int().positive().optional().describe("Timeout per compiler/publish/test process, default 600000 ms");
 
 export const waitMs = z
@@ -76,7 +78,15 @@ function text(value: unknown, isError = false): ToolResponse {
   return { content: [{ type: "text", text: JSON.stringify(value) }], isError };
 }
 
-function finishedResponse(job: Job, withId: boolean): ToolResponse {
+/** Final answer of a job. A cancelled job never reports its partial result: killed altool runs look like failed builds. */
+export function finishedResponse(job: Job, withId: boolean): ToolResponse {
+  if (job.status === "cancelled")
+    return text({
+      ...jobSummary(job),
+      error: undefined,
+      recentLog: job.recentLog,
+      note: "Cancelled. Partial output is not a build or test verdict; server-side sessions may need inspection.",
+    });
   if (job.error !== undefined) return errorResponse(job.error);
   const result = job.result;
   return toolResponse(job.tool, withId && result && typeof result === "object" && !Array.isArray(result) ? { jobId: job.id, ...result } : result);
@@ -143,7 +153,7 @@ export function registerJobTool() {
         return errorResponse(
           `Unknown job '${args.jobId}'. Jobs are kept in memory and are lost when the MCP server restarts; read result files under <repo>/.bc-whale instead.`,
         );
-      if (args.cancel) job.controller.abort();
+      if (args.cancel && !job.finishedAt) job.controller.abort();
       const progress = progressFor(extra);
       try {
         const finished = await waitForJob(job, args.cancel ? 10_000 : effectiveWaitMs(args.waitMs), extra.signal);

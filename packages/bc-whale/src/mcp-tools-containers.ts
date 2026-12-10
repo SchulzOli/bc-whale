@@ -30,8 +30,11 @@ export function registerContainerTools() {
     },
   );
 
-  tool("bc_whale_container_wait", "Wait until a container is ready (polls logs for 'Ready for connections!').", { name: z.string() }, (a, log) =>
-    api.containers.wait(a.name, log),
+  tool(
+    "bc_whale_container_wait",
+    "Wait until a container is ready: 'Ready for connections!' in the logs of the current run (earlier runs never count) and, with a Docker healthcheck, status healthy.",
+    { name: z.string() },
+    (a, log) => api.containers.wait(a.name, log),
   );
 
   tool(

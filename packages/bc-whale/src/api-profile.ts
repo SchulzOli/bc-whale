@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { resolveAltool, runAltool } from "./altool.js";
 import { CLI_JS, type Ctx, connectionFor, open } from "./api-context.js";
-import { type McpHost, mcpFileFor } from "./api-hosts.js";
+import { type McpHost, mcpFileFor, stdioEntry } from "./api-hosts.js";
 import { editJsonFile, resolveTargetName, workDir } from "./config.js";
 import { mergeEnv } from "./exec.js";
 import { analyzeProfileFileAsync } from "./profile-analysis.js";
@@ -138,11 +138,7 @@ export async function registerTroubleshooting(ctx: Ctx & { target: string; hosts
       const args = [CLI_JS, "debug", "proxy", "--kind", kind, "--target", ctx.target, "--repo", root];
       if (ctx.apiPort !== undefined) args.push("--api-port", String(ctx.apiPort));
       if (ctx.allowProduction) args.push("--allow-production");
-      editJsonFile(
-        file,
-        [key, name],
-        host === "copilot" ? { type: "local", command: process.execPath, args, tools: ["*"] } : { type: "stdio", command: process.execPath, args },
-      );
+      editJsonFile(file, [key, name], stdioEntry(host, process.execPath, args));
       servers.push(name);
     }
     written.push({ file, servers });

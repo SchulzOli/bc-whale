@@ -20,16 +20,31 @@ const SKIP = new Set([".git", ".bc-whale", ".alpackages", ".output", ".alcache",
 const hash = (content: string | Buffer) => createHash("sha256").update(content).digest("hex");
 const fileHash = (file: string) => (existsSync(file) ? hash(readFileSync(file)) : "missing");
 
-function sourceHash(folder: string, excluded = new Set<string>()): string {
+/** Editor/agent files that never reach the compiler: changing them (e.g. bc_whale_launch, debug_register) must not invalidate checks. */
+const EDITOR_ONLY = new Set(["launch.json", "mcp.json"]);
+/** Repo-level folders outside the AL projects that never reach the compiler. Build config there is hashed via cfg/configFiles. */
+const ROOT_SKIP = new Set([".github", ".vscode", "docs"]);
+
+export function isBuildIrrelevant(rel: string, rootLevel: boolean): boolean {
+  const parts = rel.split(/[\\/]/);
+  const name = parts[parts.length - 1];
+  if (rootLevel && parts.length > 1 && ROOT_SKIP.has(parts[0])) return true;
+  if (/\.md$/i.test(name)) return true;
+  return parts.length > 1 && parts[parts.length - 2] === ".vscode" && EDITOR_ONLY.has(name);
+}
+
+function sourceHash(folder: string, excluded = new Set<string>(), rootLevel = false): string {
   const files: [string, string][] = [];
   const walk = (dir: string) => {
     if (excluded.has(dir)) return;
     for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       if (SKIP.has(entry.name) || entry.name.endsWith(".app")) continue;
       const path = join(dir, entry.name);
+      const rel = relative(folder, path);
+      if (rootLevel && dir === folder && entry.isDirectory() && ROOT_SKIP.has(entry.name)) continue;
       if (entry.isSymbolicLink()) throw new Error(`Incremental check cannot safely fingerprint symbolic link ${path}; use build instead.`);
       if (entry.isDirectory()) walk(path);
-      else if (entry.isFile()) files.push([relative(folder, path), fileHash(path)]);
+      else if (entry.isFile() && !isBuildIrrelevant(rel, rootLevel)) files.push([rel, fileHash(path)]);
     }
   };
   walk(folder);
@@ -64,7 +79,7 @@ export function captureInputs(repo: RepoModel, cfg: EffectiveConfig, toolIdentit
       JSON.stringify([
         toolIdentity,
         cfg,
-        sourceHash(repo.root, new Set(repo.projects.map((p) => p.path))),
+        sourceHash(repo.root, new Set(repo.projects.map((p) => p.path)), true),
         [...configFiles, ...included].map((p) => [p, fileHash(p)]),
         readdirSync(cache)
           .filter((f) => f.endsWith(".app"))
