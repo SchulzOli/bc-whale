@@ -128,6 +128,7 @@ export function registerLifecycleTools() {
         .describe("Default: symbols, build, publish, test"),
       codeunits: codeunitIds.optional(),
       methods: z.array(z.string()).optional(),
+      company: z.string().optional().describe("Company for the test step. Default: the target's company"),
       failOn: z.enum(["none", "error", "warning"]).optional(),
       forceSymbols: z.boolean().optional(),
       schemaUpdateMode: z.enum(["Synchronize", "ForceSync", "Recreate"]).optional(),

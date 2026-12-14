@@ -224,6 +224,7 @@ export function registerLifecycleCommands() {
     .option("--steps <list>", "subset of symbols,build,deps,publish,test", list)
     .option("-c, --codeunits <list>", "test codeunits filter", list)
     .option("-m, --methods <list>", "test methods filter", list)
+    .option("--company <name>", "company for the test step (default: the target's company)")
     .option("--force-symbols", "refresh symbols")
     .option("--incremental", "use successful content-hash checks for build; publish/tests still run")
     .addOption(timeoutOpt())
@@ -238,6 +239,7 @@ export function registerLifecycleCommands() {
             steps: o.steps,
             codeunits: o.codeunits,
             methods: o.methods,
+            company: o.company,
             forceSymbols: o.forceSymbols,
             failOn: o.failOn,
             schemaUpdateMode: o.schemaUpdateMode,

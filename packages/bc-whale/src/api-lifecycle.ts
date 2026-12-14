@@ -213,6 +213,7 @@ export interface CycleOptions extends Ctx {
   steps?: ("symbols" | "build" | "deps" | "publish" | "test")[];
   codeunits?: string[];
   methods?: string[];
+  company?: string;
   analyzers?: string[];
   failOn?: "none" | "error" | "warning";
   forceSymbols?: boolean;
