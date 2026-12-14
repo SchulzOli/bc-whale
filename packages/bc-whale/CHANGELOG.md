@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Incremental checks no longer hash targets, the default target or the config files themselves: adding a target or
+  setting its company keeps a successful build valid. Build settings in those files (analyzers, ruleset, failOn, ...)
+  still invalidate it.
+- `publish`/`cycle` on container targets skip apps when the target runs the same version and the app file is
+  byte-identical to the one last published there (`.bc-whale/publish-state`). This saves republishing unchanged
+  dependencies, and an incremental cycle without changes no longer fails with "duplicate package ID".
+- `container wait` also waits until the dev endpoint answers HTTP: after "Ready for connections!" the service tier
+  can load app metadata for minutes, and altool failed meanwhile with "Handshake was canceled".
+- `test` stops after 3 codeunits in a row that return no test outcome at all (server not reached or not ready),
+  instead of failing every remaining codeunit one by one.
+- `cycle` accepts `company` for its test step (default: the target's company).
+
 ## 0.4.0
 
 - Register MCP servers for Claude Code: `--host claude` (user `~/.claude.json`, honours `CLAUDE_CONFIG_DIR`)

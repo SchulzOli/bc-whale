@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { it } from "node:test";
-import { containerReady } from "./docker-containers.js";
+import { containerReady, devEndpointUrl, endpointResponds } from "./docker-containers.js";
 
 it("a container is ready only with the ready line of the current run and a healthy healthcheck", () => {
   const ready = ["Initializing...", "Ready for connections!"];
@@ -29,4 +30,28 @@ it("container PowerShell errors are decoded from CLIXML and keep only the messag
   assert.equal(decodeClixml("  plain error \n"), "plain error");
   // A progress-only CLIXML block (az token failure) leaves nothing behind.
   assert.equal(decodeClixml('#< CLIXML\n<Objs><Obj S="progress"><AV>x</AV></Obj></Objs>'), "");
+});
+
+it("the dev endpoint probe accepts any HTTP answer and rejects a hanging or closed port", async () => {
+  assert.equal(devEndpointUrl({ name: "cronus29", ip: "10.0.0.5", useSSL: true }), "https://cronus29:7049/BC/dev/metadata");
+  assert.equal(devEndpointUrl({ name: "cronus29", ip: "10.0.0.5", useSSL: false }), "http://10.0.0.5:7049/BC/dev/metadata");
+  const answering = createServer((_req, res) => {
+    res.statusCode = 401;
+    res.end();
+  });
+  const hanging = createServer(() => {});
+  try {
+    await new Promise<void>((r) => answering.listen(0, "127.0.0.1", r));
+    await new Promise<void>((r) => hanging.listen(0, "127.0.0.1", r));
+    const port = (s: typeof answering) => (s.address() as { port: number }).port;
+    assert.equal(await endpointResponds(`http://127.0.0.1:${port(answering)}/BC/dev/metadata`), true);
+    assert.equal(await endpointResponds(`http://127.0.0.1:${port(hanging)}/BC/dev/metadata`, 300), false);
+    const closed = port(answering);
+    await new Promise<void>((r) => answering.close(() => r()));
+    assert.equal(await endpointResponds(`http://127.0.0.1:${closed}/`, 300), false);
+  } finally {
+    hanging.closeAllConnections();
+    hanging.close();
+    if (answering.listening) answering.close();
+  }
 });

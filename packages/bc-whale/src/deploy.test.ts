@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { installedVersionWarnings, publishPreflight } from "./deploy.js";
+import { installedVersionWarnings, isEmptyFailedRun, publishPreflight, unchangedApps } from "./deploy.js";
 import type { AlProject } from "./repo.js";
 
 const project = (id: string, name: string, version: string, application = "29.1.0.0") => ({ app: { id, name, version, application } }) as unknown as AlProject;
@@ -37,4 +37,32 @@ test("tests warn when the target runs another version of an in-repo app than the
     "Main: target runs 29.1.769.0, local source is 29.1.0.0. Tests exercise the installed version.",
   ]);
   assert.match(installedVersionWarnings([tests], [])[0], /not installed/);
+});
+
+test("an app is skipped only when installed and byte-identical to the last publish to this target", () => {
+  const installed = [{ AppId: main.app.id, Version: "29.1.0.0", IsInstalled: true }];
+  const state = { [main.app.id]: { version: "29.1.0.0", sha256: "abc" } };
+  const same = () => "abc";
+  assert.deepEqual(unchangedApps([main, tests], installed, state, same), [main]);
+  // A rebuilt file, a missing record, another installed version or an uninstalled app all publish again.
+  assert.deepEqual(
+    unchangedApps([main], installed, state, () => "other"),
+    [],
+  );
+  assert.deepEqual(unchangedApps([main], installed, {}, same), []);
+  assert.deepEqual(unchangedApps([main], [{ ...installed[0], Version: "29.0.0.0" }], state, same), []);
+  assert.deepEqual(unchangedApps([main], [{ ...installed[0], IsInstalled: false }], state, same), []);
+  assert.deepEqual(
+    unchangedApps([main], installed, state, () => undefined),
+    [],
+  );
+});
+
+test("only a failed runtests call without any method outcome counts toward the connection stop", () => {
+  const none = { passed: 0, failed: 0, skipped: 0 };
+  assert.equal(isEmptyFailedRun(1, none), true);
+  assert.equal(isEmptyFailedRun(3221225794, none), true);
+  // Real test failures and successful empty calls never stop the run early.
+  assert.equal(isEmptyFailedRun(1, { passed: 17, failed: 1, skipped: 0 }), false);
+  assert.equal(isEmptyFailedRun(0, none), false);
 });

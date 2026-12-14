@@ -1,4 +1,5 @@
-import { existsSync, renameSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compareVersions, runAltool } from "./altool.js";
 import { workDir } from "./config.js";
@@ -74,11 +75,50 @@ export function installedVersionWarnings(projects: AlProject[], installed: Targe
   return warnings;
 }
 
+/** Content hash of each app file last published successfully to one target, keyed by app id. */
+export type PublishState = Record<string, { version: string; sha256: string }>;
+
+const sha256File = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
+
+function publishStateFile(repo: RepoModel, connection: Connection): string {
+  const key = createHash("sha256").update(connection.summary).digest("hex").slice(0, 16);
+  return join(workDir(repo, "publish-state"), `${key}.json`);
+}
+
+function readPublishState(file: string): PublishState {
+  try {
+    return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as PublishState) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Apps whose installed version equals the built one and whose app file is byte-identical to the one this tool last
+ * published to the same target. Publishing them again changes nothing, and the server refuses the identical package
+ * ("duplicate package ID"), for example after an incremental build that skipped compiling.
+ */
+export function unchangedApps(
+  projects: AlProject[],
+  installed: TargetState["installed"] = [],
+  state: PublishState,
+  hashOf: (p: AlProject) => string | undefined,
+): AlProject[] {
+  return projects.filter((p) => {
+    const app = installed.find((a) => a.IsInstalled && a.AppId.toLowerCase() === p.app.id.toLowerCase());
+    const last = state[p.app.id];
+    if (!app || !last || compareVersions(app.Version, p.app.version) !== 0 || last.version !== p.app.version) return false;
+    return hashOf(p) === last.sha256;
+  });
+}
+
 export interface PublishResult {
   succeeded: boolean;
   target: string;
   apps: { name: string; version: string; file?: string; succeeded: boolean; durationMs?: number; exitCode?: number; timedOut?: boolean; message?: string }[];
   preflight?: Preflight;
+  /** Apps skipped because the identical app file is already published and installed on this target. */
+  unchanged?: string[];
 }
 
 export async function publish(repo: RepoModel, connection: Connection, o: PublishOptions = {}): Promise<PublishResult> {
@@ -93,6 +133,20 @@ export async function publish(repo: RepoModel, connection: Connection, o: Publis
     if (preflight.blockers.length) return { ...result, succeeded: false };
     const skip = new Set(preflight.skipped.map((s) => s.name));
     for (const s of preflight.skipped) log(`Skipping ${s.name} ${s.version}: ${s.installed} already installed on the target.`);
+    const unchanged = unchangedApps(
+      projects.filter((p) => !skip.has(p.app.name)),
+      o.targetState.installed,
+      readPublishState(publishStateFile(repo, connection)),
+      (p) => {
+        const file = join(out, appFileName(p.app));
+        return existsSync(file) ? sha256File(file) : undefined;
+      },
+    );
+    for (const p of unchanged) {
+      log(`Skipping ${p.app.name} ${p.app.version}: unchanged since the last publish to this target.`);
+      skip.add(p.app.name);
+    }
+    result.unchanged = unchanged.map((p) => p.app.name);
     projects = projects.filter((p) => !skip.has(p.app.name));
   }
   for (const p of projects) {
@@ -118,12 +172,24 @@ export async function publish(repo: RepoModel, connection: Connection, o: Publis
       timedOut: r.timedOut,
       message: ok ? r.json?.message : r.timedOut ? "Publish timed out; inspect target state before retrying." : (r.json?.message ?? lastLines(r.output)),
     });
+    recordPublish(repo, connection, p, ok ? sha256File(file) : undefined);
     if (!ok) {
       result.succeeded = false;
       if (o.stopOnError ?? true) break;
     }
   }
   return result;
+}
+
+/** Remember the published file per target; a failed publish forgets the app so the next run publishes it again. */
+function recordPublish(repo: RepoModel, connection: Connection, p: AlProject, sha256: string | undefined) {
+  const file = publishStateFile(repo, connection);
+  const state = readPublishState(file);
+  if (sha256) state[p.app.id] = { version: p.app.version, sha256 };
+  else delete state[p.app.id];
+  const temporary = `${file}.${process.pid}.tmp`;
+  writeFileSync(temporary, JSON.stringify(state, null, 2));
+  renameSync(temporary, file);
 }
 
 export interface TestOptions {
@@ -253,6 +319,14 @@ export function testExecutionSucceeded(
   );
 }
 
+/** Consecutive codeunits that report no test outcome at all before the run stops as a connection or server failure. */
+export const MAX_EMPTY_RUNS = 3;
+
+/** A runtests call that failed without a single method outcome: the server was not reached or not ready, not a test failure. */
+export function isEmptyFailedRun(exitCode: number, summary: { passed: number; failed: number; skipped: number }): boolean {
+  return exitCode !== 0 && summary.passed + summary.failed + summary.skipped === 0;
+}
+
 export async function runTests(repo: RepoModel, connection: Connection, o: TestOptions = {}): Promise<TestResult> {
   const budget = createTestBudget(o.timeoutMs, o.signal, o.deadlineAt);
   const log = o.log ?? silentLogger;
@@ -344,6 +418,7 @@ export async function runTests(repo: RepoModel, connection: Connection, o: TestO
     let stop: { timedOut?: boolean; cancelled?: boolean; terminationError?: string; exitCode: number } | undefined;
     let message: string | undefined;
     let lastExit = 0;
+    let emptyRuns = 0;
     for (const batch of batches) {
       if (budget.timedOut() || budget.cancelled()) {
         stop = { timedOut: budget.timedOut(), cancelled: budget.cancelled(), exitCode: -1 };
@@ -407,6 +482,14 @@ export async function runTests(repo: RepoModel, connection: Connection, o: TestO
       }
       if (r.timedOut || r.cancelled) {
         stop = r;
+        break;
+      }
+      emptyRuns = !parseError && isEmptyFailedRun(r.exitCode, part) ? emptyRuns + 1 : 0;
+      if (emptyRuns >= MAX_EMPTY_RUNS && batch !== batches[batches.length - 1]) {
+        message = `Stopped after ${emptyRuns} codeunits in a row without any test outcome (last: codeunit ${ids}, exit ${r.exitCode}): the server was not reached or is not ready. Check the target (bc_whale_target_check, container wait) and rerun. ${lastLines(r.output)}`;
+        log(`Stopping: ${emptyRuns} codeunits in a row returned no test outcome; remaining codeunits were not started.`);
+        stop = { exitCode: r.exitCode };
+        ok = false;
         break;
       }
     }

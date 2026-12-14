@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { release } from "node:os";
 import { join } from "node:path";
 import { USER_DIR } from "./config.js";
@@ -231,22 +233,56 @@ export function containerReady(lines: string[], health: string | undefined): boo
   return lines.some((l) => l.includes("Ready for connections!")) && (health === undefined || health === "healthy");
 }
 
-export async function waitForContainer(name: string, o: { timeoutMinutes?: number; log?: Logger } = {}) {
+/** Dev endpoint of a container, as altool reaches it (SSL: certificate name via hosts entry; plain HTTP: IP). */
+export function devEndpointUrl(info: Pick<ContainerInfo, "name" | "ip" | "useSSL">): string {
+  return `${info.useSSL ? `https://${info.name}` : `http://${info.ip}`}:7049/BC/dev/metadata`;
+}
+
+/**
+ * True when the server answers HTTP at all (any status, 401 included). After "Ready for connections!" the service tier
+ * can still load app metadata for minutes; requests then hang and altool fails with "Handshake was canceled".
+ * Sends no credentials; the certificate is not checked because only reachability is probed.
+ */
+export function endpointResponds(url: string, timeoutMs = 15_000): Promise<boolean> {
+  return new Promise((resolveProbe) => {
+    const request = url.startsWith("https:") ? httpsRequest : httpRequest;
+    const req = request(url, { method: "GET", timeout: timeoutMs, rejectUnauthorized: false }, (res) => {
+      res.resume();
+      resolveProbe(true);
+    });
+    req.on("timeout", () => req.destroy());
+    req.on("error", () => resolveProbe(false));
+    req.end();
+  });
+}
+
+export async function waitForContainer(name: string, o: { timeoutMinutes?: number; log?: Logger; probe?: (url: string) => Promise<boolean> } = {}) {
   const log = o.log ?? silentLogger;
   const deadline = Date.now() + (o.timeoutMinutes ?? 60) * 60_000;
   let printed = 0;
+  let waitingForEndpoint = false;
   for (;;) {
     const info = await inspectContainer(name);
     const logs = await exec("docker", ["logs", ...(info.startedAt ? ["--since", info.startedAt] : []), name], { stream: false });
     const lines = (logs.stdout + logs.stderr).split(/\r?\n/).filter((l) => l.trim());
     for (const l of lines.slice(printed)) log(`[${name}] ${l}`);
     printed = lines.length;
-    if (containerReady(lines, info.healthy)) return info;
+    if (containerReady(lines, info.healthy)) {
+      const url = devEndpointUrl(info);
+      if (await (o.probe ?? endpointResponds)(url)) return info;
+      if (!waitingForEndpoint) log(`[${name}] Ready for connections, waiting for the dev endpoint ${url} to answer...`);
+      waitingForEndpoint = true;
+    }
     const fatal = lines.find((l) => /^ERROR|Initializing\.\.\. failed|Exception/i.test(l.trim()));
     const scriptError = lines.findIndex((l) => /^at .*C:\\Run\\\w+\.ps1: line \d+/i.test(l.trim()));
     if (scriptError > 0) throw new Error(`Container ${name} setup failed: ${lines.slice(Math.max(0, scriptError - 3), scriptError + 1).join(" | ")}`);
     if (!info.running) throw new Error(`Container ${name} stopped during setup. ${fatal ?? ""}`);
-    if (Date.now() > deadline) throw new Error(`Timeout waiting for container ${name} to become ready (health: ${info.healthy ?? "none"}).`);
+    if (Date.now() > deadline)
+      throw new Error(
+        waitingForEndpoint
+          ? `Timeout waiting for the dev endpoint of container ${name}: the container is ready but the server does not answer HTTP.`
+          : `Timeout waiting for container ${name} to become ready (health: ${info.healthy ?? "none"}).`,
+      );
     await new Promise((r) => setTimeout(r, 5000));
   }
 }

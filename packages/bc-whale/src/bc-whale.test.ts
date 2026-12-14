@@ -152,6 +152,18 @@ describe("repo model", () => {
     assert.deepEqual(affectedProjects(repo, editorBefore, editorAfter), []);
     rmSync(join(root, "Ext", ".vscode", "launch.json"));
     rmSync(join(root, "Ext", "README.md"));
+    // Targets only steer publish and tests: adding one or changing its company keeps the build valid.
+    const targetsBefore = captureInputs(repo, cfg, "tool-v1");
+    writeFileSync(
+      join(root, "bc-whale.json"),
+      JSON.stringify({ targets: { dev: { type: "docker", container: "dev", company: "Test" } }, defaultTarget: "dev" }),
+    );
+    const targetsAfter = captureInputs(repo, loadConfig(repo), "tool-v1");
+    assert.equal(targetsAfter.shared, targetsBefore.shared);
+    // Build settings in the same file still invalidate.
+    writeFileSync(join(root, "bc-whale.json"), JSON.stringify({ failOn: "none", targets: { dev: { type: "docker", container: "dev" } } }));
+    assert.notEqual(captureInputs(repo, loadConfig(repo), "tool-v1").shared, targetsBefore.shared);
+    rmSync(join(root, "bc-whale.json"));
   });
 
   it("does not mistake analyzerFolder for a built-in analyzer", () => {

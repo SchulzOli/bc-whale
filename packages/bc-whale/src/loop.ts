@@ -29,6 +29,8 @@ export function isBuildIrrelevant(rel: string, rootLevel: boolean): boolean {
   const parts = rel.split(/[\\/]/);
   const name = parts[parts.length - 1];
   if (rootLevel && parts.length > 1 && ROOT_SKIP.has(parts[0])) return true;
+  // bc-whale.json is hashed through its build-relevant part of cfg; its targets only steer publish and tests.
+  if (rootLevel && parts.length === 1 && name === "bc-whale.json") return true;
   if (/\.md$/i.test(name)) return true;
   return parts.length > 1 && parts[parts.length - 2] === ".vscode" && EDITOR_ONLY.has(name);
 }
@@ -51,6 +53,12 @@ function sourceHash(folder: string, excluded = new Set<string>(), rootLevel = fa
   return hash(JSON.stringify(files));
 }
 
+/** The config as far as it reaches the compiler: targets, the default target and the config file list only steer publish and tests. */
+export function buildRelevantConfig(cfg: EffectiveConfig): Omit<EffectiveConfig, "targets" | "defaultTarget" | "sources"> {
+  const { targets: _targets, defaultTarget: _defaultTarget, sources: _sources, ...rest } = cfg;
+  return rest;
+}
+
 /** Content hashes, not timestamps: deletions and same-size edits invalidate the check. */
 export function captureInputs(repo: RepoModel, cfg: EffectiveConfig, toolIdentity: string, resourceFiles: string[] = []): InputSnapshot {
   const cache = packageCacheDir(repo);
@@ -60,7 +68,8 @@ export function captureInputs(repo: RepoModel, cfg: EffectiveConfig, toolIdentit
         .sort()
         .map((f) => join(analyzerFolder, f))
     : [];
-  const configFiles = [...cfg.sources, ...(cfg.ruleset ? [cfg.ruleset] : []), ...(cfg.customAnalyzers ?? []), ...provisioned, ...resourceFiles];
+  // The bc-whale config files themselves are not hashed: their build-relevant content is part of buildRelevantConfig(cfg).
+  const configFiles = [...(cfg.ruleset ? [cfg.ruleset] : []), ...(cfg.customAnalyzers ?? []), ...provisioned, ...resourceFiles];
   const included = new Set<string>();
   const includeRules = (path: string) => {
     if (included.has(path)) return;
@@ -78,7 +87,7 @@ export function captureInputs(repo: RepoModel, cfg: EffectiveConfig, toolIdentit
     shared: hash(
       JSON.stringify([
         toolIdentity,
-        cfg,
+        buildRelevantConfig(cfg),
         sourceHash(repo.root, new Set(repo.projects.map((p) => p.path)), true),
         [...configFiles, ...included].map((p) => [p, fileHash(p)]),
         readdirSync(cache)
