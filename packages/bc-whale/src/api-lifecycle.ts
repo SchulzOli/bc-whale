@@ -214,6 +214,7 @@ export interface CycleOptions extends Ctx {
   codeunits?: string[];
   methods?: string[];
   company?: string;
+  batch?: "codeunit" | "app";
   analyzers?: string[];
   failOn?: "none" | "error" | "warning";
   forceSymbols?: boolean;

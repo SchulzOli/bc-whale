@@ -202,6 +202,11 @@ export interface TestOptions {
   methods?: string[];
   company?: string;
   coverage?: "none" | "procedure" | "line" | "all";
+  /**
+   * codeunit (default): one runtests call per codeunit; results appear incrementally and a timeout keeps finished
+   * codeunits. app: one call per test app; each call pays connection and login once, which matters on slow networks.
+   */
+  batch?: "codeunit" | "app";
   timeoutMs?: number;
   signal?: AbortSignal;
   /** Internal shared deadline, including an API build gate. */
@@ -322,6 +327,12 @@ export function testExecutionSucceeded(
 /** Consecutive codeunits that report no test outcome at all before the run stops as a connection or server failure. */
 export const MAX_EMPTY_RUNS = 3;
 
+/** The reason altool gives for a failed call (its JSON message, e.g. "401 (Unauthorized)"), else the output tail. */
+export function failureReason(json: unknown, output: string): string {
+  const message = record(json)?.message;
+  return typeof message === "string" && message.trim() ? message.trim() : lastLines(output);
+}
+
 /** A runtests call that failed without a single method outcome: the server was not reached or not ready, not a test failure. */
 export function isEmptyFailedRun(exitCode: number, summary: { passed: number; failed: number; skipped: number }): boolean {
   return exitCode !== 0 && summary.passed + summary.failed + summary.skipped === 0;
@@ -395,8 +406,8 @@ export async function runTests(repo: RepoModel, connection: Connection, o: TestO
     const company = o.company ?? connection.company;
     const coverage = o.coverage && o.coverage !== "none";
     // One runtests call per codeunit, so results appear incrementally and a timeout keeps finished codeunits.
-    // Coverage needs a single run because altool overwrites the coverage output per call.
-    const batches: { codeunitId: unknown; testMethods: string[] }[][] = coverage ? [groups] : groups.map((g: any) => [g]);
+    // Coverage needs a single run because altool overwrites the coverage output per call; batch "app" asks for one.
+    const batches: { codeunitId: unknown; testMethods: string[] }[][] = coverage || o.batch === "app" ? [groups] : groups.map((g: any) => [g]);
     log(`Running ${methodCount} test method(s) in ${groups.length} codeunit(s) of ${p.app.name}`);
     if (budget.timedOut() || budget.cancelled()) {
       result.succeeded = false;
@@ -478,7 +489,7 @@ export async function runTests(repo: RepoModel, connection: Connection, o: TestO
             ? "Test execution cancelled."
             : r.timedOut
               ? "Test execution timed out."
-              : `Failed, empty or incomplete test execution (codeunit ${ids}, exit ${r.exitCode}); expected at least ${expected} outcomes. ${lastLines(r.output)}`);
+              : `Failed, empty or incomplete test execution (codeunit ${ids}, exit ${r.exitCode}); expected at least ${expected} outcomes. ${failureReason(r.json, r.output)}`);
       }
       if (r.timedOut || r.cancelled) {
         stop = r;
@@ -486,7 +497,7 @@ export async function runTests(repo: RepoModel, connection: Connection, o: TestO
       }
       emptyRuns = !parseError && isEmptyFailedRun(r.exitCode, part) ? emptyRuns + 1 : 0;
       if (emptyRuns >= MAX_EMPTY_RUNS && batch !== batches[batches.length - 1]) {
-        message = `Stopped after ${emptyRuns} codeunits in a row without any test outcome (last: codeunit ${ids}, exit ${r.exitCode}): the server was not reached or is not ready. Check the target (bc_whale_target_check, container wait) and rerun. ${lastLines(r.output)}`;
+        message = `Stopped after ${emptyRuns} codeunits in a row without any test outcome (last: codeunit ${ids}, exit ${r.exitCode}): the server was not reached or is not ready. Server answer: ${failureReason(r.json, r.output)} Check the target (bc_whale_target_check, container wait) and rerun.`;
         log(`Stopping: ${emptyRuns} codeunits in a row returned no test outcome; remaining codeunits were not started.`);
         stop = { exitCode: r.exitCode };
         ok = false;

@@ -104,6 +104,10 @@ export function registerLifecycleTools() {
       codeunits: codeunitIds.optional(),
       methods: z.array(z.string()).optional(),
       company: z.string().optional(),
+      batch: z
+        .enum(["codeunit", "app"])
+        .optional()
+        .describe("codeunit (default): one runtests call per codeunit, incremental results. app: one call per test app, one login (faster on slow networks)"),
       coverage: z.enum(["none", "procedure", "line", "all"]).optional(),
       build: z
         .enum(["incremental", "fresh", "skip"])
@@ -129,6 +133,10 @@ export function registerLifecycleTools() {
       codeunits: codeunitIds.optional(),
       methods: z.array(z.string()).optional(),
       company: z.string().optional().describe("Company for the test step. Default: the target's company"),
+      batch: z
+        .enum(["codeunit", "app"])
+        .optional()
+        .describe("codeunit (default): one runtests call per codeunit, incremental results. app: one call per test app, one login (faster on slow networks)"),
       failOn: z.enum(["none", "error", "warning"]).optional(),
       forceSymbols: z.boolean().optional(),
       schemaUpdateMode: z.enum(["Synchronize", "ForceSync", "Recreate"]).optional(),

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { installedVersionWarnings, isEmptyFailedRun, publishPreflight, unchangedApps } from "./deploy.js";
+import { failureReason, installedVersionWarnings, isEmptyFailedRun, publishPreflight, unchangedApps } from "./deploy.js";
 import type { AlProject } from "./repo.js";
 
 const project = (id: string, name: string, version: string, application = "29.1.0.0") => ({ app: { id, name, version, application } }) as unknown as AlProject;
@@ -65,4 +65,11 @@ test("only a failed runtests call without any method outcome counts toward the c
   // Real test failures and successful empty calls never stop the run early.
   assert.equal(isEmptyFailedRun(1, { passed: 17, failed: 1, skipped: 0 }), false);
   assert.equal(isEmptyFailedRun(0, none), false);
+});
+
+test("a failed run reports altool's own message before the raw output tail", () => {
+  const json = { succeeded: false, message: "Response status code does not indicate success: 401 (Unauthorized).", errorDetails: {} };
+  assert.equal(failureReason(json, '  ],\n  "warnings": []\n}'), "Response status code does not indicate success: 401 (Unauthorized).");
+  assert.equal(failureReason(undefined, "line 1\nconnection refused"), "line 1\nconnection refused");
+  assert.equal(failureReason({ message: "  " }, "tail"), "tail");
 });

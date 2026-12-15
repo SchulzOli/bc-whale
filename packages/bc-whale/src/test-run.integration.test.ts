@@ -56,14 +56,17 @@ if (['workspace','listtests','runtests'].includes(cmd)) {
  if(cmd==='listtests') {
   if(mode==='discovery-hang') { setInterval(()=>{},1000); await new Promise(()=>{}); }
   if(mode==='shared-budget') await new Promise(r=>setTimeout(r,1100));
-  const second=mode==='two-codeunits'?[{id:50101,name:'Second',methods:[{name:'Run'}]}]:[];
+  const count=mode==='two-codeunits'?2:mode==='unauthorized'?4:1;
+  const second=Array.from({length:count-1},(_,i)=>({id:50101+i,name:'More'+i,methods:[{name:'Run'}]}));
   console.log(JSON.stringify({codeunits:[{id:50100,name:'Probe',methods:[{name:'Run'}]},...second]})); process.exit(0);
  }
  if(cmd==='runtests') {
   fs.writeFileSync(process.env.TEST_PID,String(process.pid));
   if(mode==='test-hang') { setInterval(()=>{},1000); await new Promise(()=>{}); }
   if(mode==='shared-budget') await new Promise(r=>setTimeout(r,1100));
-  console.log(JSON.stringify({succeeded:true,tests:[{method:'Run',result:'Passed'}]})); process.exit(0);
+  if(mode==='unauthorized') { console.log(JSON.stringify({succeeded:false,message:'Response status code does not indicate success: 401 (Unauthorized).',errorDetails:{code:'UnknownError'}})); process.exit(1); }
+  const groups=JSON.parse(fs.readFileSync(option('--testgroups'),'utf8'));
+  console.log(JSON.stringify({succeeded:true,tests:groups.map(g=>({codeunitId:g.codeunitId,method:'Run',result:'Passed'}))})); process.exit(0);
  }
 }
 `,
@@ -349,6 +352,44 @@ it("MCP answers long tools with a job id and bc_whale_job returns the final resu
     assert.equal(data.build.diagnostics, undefined, "the test response embeds a build summary, not the full build");
   } finally {
     await client.close();
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+it("batch app runs every codeunit of a test app in one runtests call", { timeout: 30000 }, async () => {
+  const f = fixture("two-codeunits");
+  try {
+    const result = await exec(process.execPath, [join(dist, "cli.js"), "-r", f.root, "test", "-t", "fake", "--batch", "app", "--timeout-ms", "10000"], {
+      env: f.env,
+      timeoutMs: 15000,
+    });
+    assert.equal(result.exitCode, 0, result.output);
+    const out = JSON.parse(result.stdout);
+    assert.equal(out.projects[0].passed, 2);
+    assert.equal(f.audit(), "workspace\nlisttests\nruntests\n");
+    const report = JSON.parse(readFileSync(out.projects[0].resultFile, "utf8"));
+    assert.deepEqual(
+      report.runs.map((r: { codeunits: string }) => r.codeunits),
+      ["50100,50101"],
+    );
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+it("refused logins stop the run after three codeunits and report the server's reason", { timeout: 30000 }, async () => {
+  const f = fixture("unauthorized");
+  try {
+    const result = await exec(process.execPath, [join(dist, "cli.js"), "-r", f.root, "test", "-t", "fake", "--timeout-ms", "10000"], {
+      env: f.env,
+      timeoutMs: 15000,
+    });
+    assert.equal(result.exitCode, 1, result.output);
+    const out = JSON.parse(result.stdout);
+    assert.equal(f.audit(), "workspace\nlisttests\nruntests\nruntests\nruntests\n");
+    assert.match(out.projects[0].message, /Stopped after 3 codeunits.*401 \(Unauthorized\)/s);
+    assert.doesNotMatch(out.projects[0].message, /errorDetails/);
+  } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
 });

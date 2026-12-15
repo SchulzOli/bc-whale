@@ -256,6 +256,33 @@ export function endpointResponds(url: string, timeoutMs = 15_000): Promise<boole
   });
 }
 
+/**
+ * Windows-auth containers answer "401 Negotiate" without credentials both when ready and while the service tier still
+ * refuses logins, so only an authenticated request tells them apart: true when the current Windows user gets HTTP 200.
+ * The URL is passed by environment, never inside the script.
+ */
+export async function windowsAuthResponds(url: string, timeoutMs = 60_000): Promise<boolean> {
+  const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+  const script = [
+    // A script block callback runs on a .NET worker thread without a runspace and fails; use a compiled one.
+    "Add-Type -TypeDefinition 'public static class BcWhaleProbeTrust { public static bool Accept(object s, System.Security.Cryptography.X509Certificates.X509Certificate c, System.Security.Cryptography.X509Certificates.X509Chain ch, System.Net.Security.SslPolicyErrors e) { return true; } }'",
+    "[Net.ServicePointManager]::ServerCertificateValidationCallback = [Delegate]::CreateDelegate([Net.Security.RemoteCertificateValidationCallback], [BcWhaleProbeTrust].GetMethod('Accept'))",
+    "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12",
+    `try { $r = Invoke-WebRequest -UseBasicParsing -UseDefaultCredentials -Uri $env:BC_WHALE_PROBE_URL -TimeoutSec ${seconds}; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }`,
+  ].join("; ");
+  const r = await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
+    stream: false,
+    env: { ...process.env, BC_WHALE_PROBE_URL: url },
+    timeoutMs: timeoutMs + 15_000,
+  });
+  return r.exitCode === 0;
+}
+
+/** The readiness probe for a container: authenticated for Windows auth on Windows hosts, reachability otherwise. */
+export function readinessProbe(info: Pick<ContainerInfo, "auth">, platform: NodeJS.Platform = process.platform): (url: string) => Promise<boolean> {
+  return platform === "win32" && (info.auth ?? "").toLowerCase() === "windows" ? (url) => windowsAuthResponds(url) : (url) => endpointResponds(url);
+}
+
 export async function waitForContainer(name: string, o: { timeoutMinutes?: number; log?: Logger; probe?: (url: string) => Promise<boolean> } = {}) {
   const log = o.log ?? silentLogger;
   const deadline = Date.now() + (o.timeoutMinutes ?? 60) * 60_000;
@@ -269,8 +296,8 @@ export async function waitForContainer(name: string, o: { timeoutMinutes?: numbe
     printed = lines.length;
     if (containerReady(lines, info.healthy)) {
       const url = devEndpointUrl(info);
-      if (await (o.probe ?? endpointResponds)(url)) return info;
-      if (!waitingForEndpoint) log(`[${name}] Ready for connections, waiting for the dev endpoint ${url} to answer...`);
+      if (await (o.probe ?? readinessProbe(info))(url)) return info;
+      if (!waitingForEndpoint) log(`[${name}] Ready for connections, waiting for the dev endpoint ${url} to accept requests...`);
       waitingForEndpoint = true;
     }
     const fatal = lines.find((l) => /^ERROR|Initializing\.\.\. failed|Exception/i.test(l.trim()));
@@ -280,7 +307,7 @@ export async function waitForContainer(name: string, o: { timeoutMinutes?: numbe
     if (Date.now() > deadline)
       throw new Error(
         waitingForEndpoint
-          ? `Timeout waiting for the dev endpoint of container ${name}: the container is ready but the server does not answer HTTP.`
+          ? `Timeout waiting for the dev endpoint of container ${name}: the container is ready but the server does not accept requests (no answer, or logins refused).`
           : `Timeout waiting for container ${name} to become ready (health: ${info.healthy ?? "none"}).`,
       );
     await new Promise((r) => setTimeout(r, 5000));

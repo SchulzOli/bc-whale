@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { it } from "node:test";
-import { containerReady, devEndpointUrl, endpointResponds } from "./docker-containers.js";
+import { containerReady, devEndpointUrl, endpointResponds, readinessProbe } from "./docker-containers.js";
 
 it("a container is ready only with the ready line of the current run and a healthy healthcheck", () => {
   const ready = ["Initializing...", "Ready for connections!"];
@@ -53,5 +53,23 @@ it("the dev endpoint probe accepts any HTTP answer and rejects a hanging or clos
     hanging.closeAllConnections();
     hanging.close();
     if (answering.listening) answering.close();
+  }
+});
+
+it("Windows-auth containers on Windows hosts are probed with credentials, others by reachability", async () => {
+  const answering = createServer((_req, res) => {
+    res.statusCode = 401;
+    res.setHeader("WWW-Authenticate", "Negotiate");
+    res.end();
+  });
+  try {
+    await new Promise<void>((r) => answering.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${(answering.address() as { port: number }).port}/BC/dev/metadata`;
+    // A 401 answer is reachable, but not ready for a Windows-auth container: logins are refused.
+    assert.equal(await readinessProbe({ auth: "NavUserPassword" }, "win32")(url), true);
+    assert.equal(await readinessProbe({ auth: "Windows" }, "linux")(url), true);
+    if (process.platform === "win32") assert.equal(await readinessProbe({ auth: "Windows" }, "win32")(url), false);
+  } finally {
+    answering.close();
   }
 });

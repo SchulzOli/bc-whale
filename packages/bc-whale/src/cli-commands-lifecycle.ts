@@ -186,6 +186,7 @@ export function registerLifecycleCommands() {
     .option("-c, --codeunits <list>", "codeunit ids or names, wildcards allowed", list)
     .option("-m, --methods <list>", "test method names, wildcards allowed", list)
     .option("--company <name>", "company to run in")
+    .addOption(new Option("--batch <mode>", "codeunit (default): one runtests call per codeunit; app: one call per test app").choices(["codeunit", "app"]))
     .addOption(new Option("--coverage <kind>").choices(["none", "procedure", "line", "all"]))
     .addOption(new Option("--build <mode>", "compile gate: incremental (default), fresh or skip").choices(["incremental", "fresh", "skip"]))
     .option("--timeout-ms <n>", "total deadline for build, discovery and all test apps (default 600000)", positive)
@@ -203,6 +204,7 @@ export function registerLifecycleCommands() {
               codeunits: o.codeunits,
               methods: o.methods,
               company: o.company,
+              batch: o.batch,
               coverage: o.coverage,
               build: o.build,
               timeoutMs: o.timeoutMs,
@@ -225,6 +227,7 @@ export function registerLifecycleCommands() {
     .option("-c, --codeunits <list>", "test codeunits filter", list)
     .option("-m, --methods <list>", "test methods filter", list)
     .option("--company <name>", "company for the test step (default: the target's company)")
+    .addOption(new Option("--batch <mode>", "codeunit (default): one runtests call per codeunit; app: one call per test app").choices(["codeunit", "app"]))
     .option("--force-symbols", "refresh symbols")
     .option("--incremental", "use successful content-hash checks for build; publish/tests still run")
     .addOption(timeoutOpt())
@@ -240,6 +243,7 @@ export function registerLifecycleCommands() {
             codeunits: o.codeunits,
             methods: o.methods,
             company: o.company,
+            batch: o.batch,
             forceSymbols: o.forceSymbols,
             failOn: o.failOn,
             schemaUpdateMode: o.schemaUpdateMode,

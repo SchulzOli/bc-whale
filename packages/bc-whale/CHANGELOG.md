@@ -11,7 +11,12 @@
 - `container wait` also waits until the dev endpoint answers HTTP: after "Ready for connections!" the service tier
   can load app metadata for minutes, and altool failed meanwhile with "Handshake was canceled".
 - `test` stops after 3 codeunits in a row that return no test outcome at all (server not reached or not ready),
-  instead of failing every remaining codeunit one by one.
+  instead of failing every remaining codeunit one by one. The message carries altool's own reason, such as
+  "401 (Unauthorized)", instead of the tail of its JSON output.
+- `container wait` probes Windows-auth containers with the current user's Windows credentials (Windows hosts):
+  such a server answers "401 Negotiate" both when ready and while it still refuses logins.
+- `test` and `cycle` accept `batch: "app"`: one runtests call per test app instead of one per codeunit, so
+  connection and login are paid once. Useful on slow networks; the default stays per codeunit.
 - `cycle` accepts `company` for its test step (default: the target's company).
 
 ## 0.4.0
