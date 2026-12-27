@@ -27,9 +27,9 @@
     "mcp": "node dist/mcp.js"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "commander": "^15.0.0",
-    "fflate": "^0.8.2",
+    "fflate": "^0.8.4",
     "jsonc-parser": "^3.3.1",
     "zod": "^4.6.7"
   },
